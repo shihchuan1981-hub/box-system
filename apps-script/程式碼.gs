@@ -35,11 +35,11 @@ function doPost(e) {
       }
       const status = data.status || (rowIndex >= 0 ? rows[rowIndex][14] : '待出貨');
       const rowData = [
-        data.orderId, data.date, data.customer, data.product,
-        data.outerSize, data.outerMaterial, data.outerQty,
-        data.innerSize, data.innerMaterial, data.innerQty,
-        data.delivery, data.frontMark, data.sideMark,
-        data.notes, status
+        data.orderId, data.date, data.customer, safeText(data.product),
+        data.outerSize, safeText(data.outerMaterial), safeText(data.outerQty),
+        data.innerSize, safeText(data.innerMaterial), safeText(data.innerQty),
+        data.delivery, safeText(data.frontMark), safeText(data.sideMark),
+        safeText(data.notes), status
       ];
       let rowNo;
       if (rowIndex >= 0) {
@@ -151,6 +151,11 @@ function doPost(e) {
 
     if (action === 'analyzeOrder') {
       return ok(analyzeOrder(data.files || [{ fileBase64: data.fileBase64, mediaType: data.mediaType }]));
+    }
+
+    // 自動查核：每存一筆記燈號和老闆改了什麼；有改的欄位同時寫進「辨識修正紀錄」
+    if (action === 'logCheck') {
+      return ok(logCheck(data));
     }
 
     // 老闆修正過 AI 讀錯的欄位 → 記到「辨識修正紀錄」分頁，之後用來補客戶讀單筆記
@@ -524,6 +529,33 @@ function correctionSheet() {
   return sh;
 }
 
+// 「=」「+」開頭的文字會被試算表當成公式，變成 #ERROR!；前面加 ' 讓它保持文字（讀出來不會有 '）
+function safeText(v) {
+  return typeof v === 'string' && /^[=+]/.test(v) ? "'" + v : v;
+}
+
+function logCheck(d) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sh = ss.getSheetByName('查核紀錄');
+    if (!sh) sh = ss.insertSheet('查核紀錄');
+    if (sh.getLastRow() === 0) {
+      sh.appendRow(['時間', '客戶', '品名（AI 讀的）', '第一次燈號', '查核提醒', '數量有驗算', '改了幾個欄位', '改了哪些欄位']);
+      sh.getRange(1, 1, 1, 8).setFontWeight('bold').setBackground('#fdf6e8');
+      sh.setFrozenRows(1);
+    }
+    const cut = x => String(x === null || x === undefined ? '' : x).slice(0, 500);
+    const row = [Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy/M/d HH:mm'), d.customer, d.product, d.light, d.issues, d.qtyChecked, d.changedCount, d.changed].map(cut);
+    sh.getRange(sh.getLastRow() + 1, 1, 1, 8).setNumberFormat('@').setValues([row]);
+  } finally {
+    lock.releaseLock();
+  }
+  saveCorrections(d.customer, d.product, d.list);
+  return '已記錄';
+}
+
 function saveCorrections(customer, product, list) {
   if (!Array.isArray(list) || !list.length) return '沒有修正';
   const lock = LockService.getScriptLock();
@@ -643,11 +675,12 @@ function analyzeOrder(files) {
     '12. mark_page：這個品項的麥頭在第幾頁（只有多頁訂單才填，填阿拉伯數字，例如 2）；只有一頁、或這個品項沒有麥頭就填空字串。\n' +
     '13. 手寫品項：印刷的表格或貼紙樣張（例如有 ITEM NO、Q\'TY、N.W.、MEAS 的那一塊）下面或旁邊，如果有手寫的幾行字，每一行手寫的都是「一個品項」，要各輸出一個物件，不要漏、不要只讀印刷的那一塊。手寫一行的內容：三個數字（例如 30×20×7）是尺寸；「=」後面的兩個數字是用紙；「N盒」「N箱」「N個」或單獨寫在行尾的數字（例如 500）是訂購數量。印刷的那一塊（貼紙樣張）是這幾筆共用的麥頭，填進每一筆的 side_mark。手寫看不清楚的欄位留空，並在 notes 寫「手寫品項，請確認」。\n' +
     '14. die_type：這個品項的文字寫「斬型」「斬盒」就填「斬盒」，寫「套板」就填「套板」（即使同一行也寫「內盒」也一樣）；其他填空字串。其他欄位照原本規則填。\n' +
+    '15. 單上有印「單價」「金額」欄時，照抄那一列的數字：unit_price 填單價、amount 填那一列的金額（不是小計、合計）。沒有就填空字串，不可以自己用乘的算出來。\n' +
     multiNote +
     notesBlock +
     '只回傳 JSON 陣列，不要任何說明文字或 markdown：\n' +
     '[{"customer":"客戶名稱","order_no":"訂單號碼","order_date":"訂貨日期","delivery_date":"交貨日期",' +
-    '"product":"品名","item_no":"Item No.","barcode":"條碼",' +
+    '"unit_price":"","amount":"","product":"品名","item_no":"Item No.","barcode":"條碼",' +
     '"outer_size":"外箱 長×寬×高","outer_qty":"外箱數量","outer_material":"外箱用紙 A×B","outer_sheets":"外箱每箱幾張",' +
     '"inner_size":"內盒 長×寬×高","inner_qty":"內盒數量","inner_material":"內盒用紙 A×B","inner_sheets":"內盒每個幾張",' +
     '"front_mark":"正嘜","side_mark":"側嘜","inner_mark":"內盒印刷內容","notes":"印刷要求與特殊備注","mark_page":"麥頭在第幾頁","die_type":"斬盒、套板或空字串"}]\n' +

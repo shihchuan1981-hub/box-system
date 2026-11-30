@@ -61,6 +61,7 @@ header .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11p
 .status-bar.loading{background:#fff8e1;color:#795548;border:1px solid #ffe082}
 .status-bar.success{background:var(--success-light);color:var(--success);border:1px solid #a5d6a7}
 .status-bar.error{background:var(--accent-light);color:var(--accent);border:1px solid #ef9a9a}
+.check-panel{border:2px solid #bbb;border-radius:8px;padding:10px 12px;margin-bottom:12px;background:#fff;font-size:14px}.check-panel.red{border-color:var(--accent);background:var(--accent-light)}.check-panel.yellow{border-color:#e0a100;background:var(--warning-light)}.check-panel.green{border-color:var(--success);background:var(--success-light)}.ck-title{font-weight:700;font-size:16px}.ck-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px dashed #d6cfc4;margin-top:6px}.ck-ok{font:inherit;font-size:13px;white-space:nowrap;padding:6px 10px;border:1.5px solid var(--ink-light);border-radius:4px;background:#fff;color:var(--ink);cursor:pointer}.ck-note{margin-top:6px;font-size:13px}.check-panel details{margin-top:6px;font-size:13px;color:var(--ink-light)}
 .status-bar.warning{background:var(--warning-light);color:var(--warning);border:1px solid #f6cc7a}
 .spinner{width:15px;height:15px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;flex-shrink:0}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -299,6 +300,7 @@ tr:hover td{background:var(--accent-light)}
     </span>
   </div>
 
+  <div class="check-panel" id="checkPanel" style="display:none"></div>
   <div class="result-card" id="resultCard">
     <div class="card-header">
       <h2>訂單資料</h2>
@@ -1240,7 +1242,7 @@ function renderStock() {
 ['f_outer_size', 'f_inner_size', 'f_outer_material', 'f_inner_material', 'f_outer_qty', 'f_inner_qty'].forEach(id => $(id).addEventListener('input', () => renderStock()));
 
 function renderPM() {
-  renderPrint(); renderMk(); renderDie(); renderStock();
+  renderPrint(); renderMk(); renderDie(); renderStock(); queueCheck();
   ['outer', 'inner'].forEach(slot => {
     const el = $('pm_' + slot), st = pm[slot], L = slotName(slot);
     const base = 'field full pm g-' + slot;
@@ -2036,13 +2038,13 @@ async function addPages(files, replace){
   }
   renderPages();
   actionRow.style.display=pages.length?'flex':'none';
-  resultCard.classList.remove('show'); saveRow.style.display='none'; hideStatus();
+  resultCard.classList.remove('show'); saveRow.style.display='none'; hideStatus(); $('checkPanel').style.display='none';
   if(over) showStatus('error',`一張單最多 ${MAX_PAGES} 頁，多的沒放進去`);
 }
 function removePage(i){
   pages.splice(i,1);
   recognizedItems=[]; recognizedIndex=0; $('multiNav').classList.remove('show'); saveBtnState();
-  resultCard.classList.remove('show'); saveRow.style.display='none'; hideStatus();
+  resultCard.classList.remove('show'); saveRow.style.display='none'; hideStatus(); $('checkPanel').style.display='none';
   renderPages();
   actionRow.style.display=pages.length?'flex':'none';
 }
@@ -2067,6 +2069,7 @@ $('resetBtn').addEventListener('click',()=>{
   renderPages();
   actionRow.style.display='none'; resultCard.classList.remove('show'); saveRow.style.display='none'; hideStatus();
   clearCustomer();
+  $('checkPanel').style.display='none';
 });
 
 analyzeBtn.addEventListener('click', analyze);
@@ -2089,6 +2092,7 @@ async function analyze(){
       {...it, _type:'inner', product:(it.product||'')+' 內盒', outer_size:'', outer_qty:'', outer_material:'', outer_sheets:'', front_mark:'', side_mark:''}]);
     recognizedItems = recognizedItems.map(applyDieHint);
     recognizedItems.forEach(it=>{ it._orig=snapOrig(it); });
+    loadPastOrders();   // 查重複、比麥頭用
     await attachMarkPages(recognizedItems);   // 多頁訂單：把麥頭那一頁當麥頭照片附上去   // 記下 AI 原本讀到的值，存檔時比對老闆改了哪裡
     editingOrderId=null;
     saveBtnState();
@@ -2160,6 +2164,8 @@ function nextItem(){ if(recognizedIndex<recognizedItems.length-1){ formToItem();
 function goItem(i){ formToItem(); showRecognizedItem(i); }
 
 // 畫面上改過的欄位記回這一筆，換筆或「全部一起存」時才不會不見
+document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#resultCard')) queueCheck(); });
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('#typeSwitch, #dieOpts')) setTimeout(queueCheck, 50); });
 function formToItem(){
   const it=recognizedItems[recognizedIndex]; if(!it || editingOrderId) return;
   Object.assign(it,{
@@ -2177,9 +2183,9 @@ function itemLabel(it){
   const type = {both:'外+內', inner:'內盒', die:it._dieName||'斬盒', divider:'隔板'}[t] || '外箱';
   return `${type} ${it.product||it.item_no||'?'}`;
 }
-function renderChips(){
+function renderChips(res){
   $('itemChips').innerHTML = recognizedItems.length>1 ? recognizedItems.map((it,i)=>
-    `<button class="item-chip ${i===recognizedIndex?'cur':''} ${it._saved?'saved':''} ${it._skip?'skip':''}" onclick="goItem(${i})">${i+1}. ${itemLabel(it).replace(/</g,'&lt;')}${it._saved?' ✓':''}</button>`).join('') : '';
+    `<button class="item-chip ${i===recognizedIndex?'cur':''} ${it._saved?'saved':''} ${it._skip?'skip':''}" onclick="goItem(${i})">${!it._saved && !it._skip && recognizedItems.length ? LIGHT[(res && res[i] ? res[i] : checkItem(it)).level]+' ' : ''}${i+1}. ${itemLabel(it).replace(/</g,'&lt;')}${it._saved?' ✓':''}</button>`).join('') : '';
   const left = recognizedItems.filter(it=>!it._saved && !it._skip).length;
   $('saveAllBtn').textContent = left ? `☁ 剩下 ${left} 筆一起存` : '✓ 都存好了';
   $('saveAllBtn').disabled = !left;
@@ -2374,6 +2380,179 @@ function needCustomer(d){
   $('f_customer_q').scrollIntoView({block:'center'}); $('f_customer_q').focus(); return true;
 }
 
+// ═══ 自動查核（第一版）：用規則比對，分紅黃綠燈 ═══
+// 紅＝缺資料或沒對到產品，沒處理不能存；黃＝有疑問；綠＝下面這些規則都通過。
+// 試跑期間每一筆仍然要人看；燈號和老闆改了什麼記在試算表「查核紀錄」
+let pastOrders = null, pastOrdersErr = false;   // 辨識當下的訂單紀錄，用來查重複、比麥頭
+async function loadPastOrders() {
+  pastOrders = null; pastOrdersErr = false;
+  try {
+    const d = await (await fetch(`${GAS_URL}?action=getOrders`)).json();
+    if (!d.success) throw new Error(d.error);
+    pastOrders = d.data.slice(1).filter(r => r[0]);
+  } catch (e) { pastOrdersErr = true; }
+  renderCheck();
+}
+const ival = (it, k) => String(it === curItem() ? $('f_' + k).value : (it[k] || '')).trim();
+const qtyFirst = v => parseFloat((String(v || '').replace(/,/g, '').match(/\d+(?:\.\d+)?/) || [0])[0]) || 0;   // 「34箱(2040pcs)」→ 34
+// 單價、金額：AI 有讀到就用 AI 的；沒有就從備註裡抓「單價50.7 … 金額203」
+function priceOf(it) {
+  const notes = ival(it, 'notes').replace(/(\d),(?=\d{3})/g, '$1');
+  const pick = (v, re) => { const m = String(v || '').replace(/,/g, '').match(/^\s*(\d+(?:\.\d+)?)\s*(?:元)?\s*$/) || notes.match(re); return m ? parseFloat(m[1]) : 0; };
+  return {price: pick(it.unit_price, /單價\s*[:：]?\s*(\d+(?:\.\d+)?)(?![\d\/.\-%])/), amount: pick(it.amount, /金額(?!小計|合計|總計)\s*[:：]?\s*(\d+(?:\.\d+)?)(?![\d\/.\-%])/)};
+}
+// 用紙比大小和張數：「225×301 ×2張」
+const matSig = m => { const t = String(m || ''), n = t.match(/(\d+)\s*張/); return matKey(t) + '/' + (n ? +n[1] : 1); };
+const validDate = v => { const m = String(v).match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/); if (!m) return 0; const d = new Date(+m[1], m[2] - 1, +m[3]); return d.getMonth() === m[2] - 1 && d.getDate() === +m[3] ? d.getTime() : 0; };
+const markKey = t => String(t || '').toUpperCase().replace(/[^A-Z一-鿿]/g, '');
+const plainText = t => String(t || '').replace(/\s+/g, '').toUpperCase();
+function curCust() { return currentCustomer ? currentCustomer.name : ''; }
+
+function checkItem(it) {
+  const issues = [], passed = [], t = typeOf(it), P = it === curItem() ? pm : (it._pm || newPM());
+  const add = (lv, msg) => issues.push({lv, msg});
+  if (!currentCustomer) { add('red', '還沒選客戶'); return {level:'red', issues, passed, open: issues}; }
+  if (pmLoading) return {level:'wait', issues, passed, open: issues};
+  if (pmErr) add('red', '讀不到產品資料，產品和用紙沒有查核到');
+  const slots = isOut(t) ? ['outer'] : isIn(t) ? ['inner'] : ['outer', 'inner'];
+  slots.forEach(slot => {
+    const L = slotName(slot, t), st = P[slot], size = ival(it, slot + '_size'), mat = ival(it, slot + '_material'), qty = ival(it, slot + '_qty');
+    // 數量
+    if (!qtyFirst(qty)) add('red', `${L}沒有數量`);
+    if (!size && !mat) add('red', `${L}沒有尺寸，也沒有用紙`);
+    else if (t !== 'divider' && t !== 'die' && size && !sizeKey(size)) add('yellow', `${L}尺寸「${size}」不是完整的長×寬×高`);
+    // 產品
+    const p = st.prod;
+    if (p) {
+      if (sizeKey(size) && sizeKey(p.尺寸) && sizeKey(size) !== sizeKey(p.尺寸)) add('yellow', `${L}尺寸 ${size} 和產品資料的 ${p.尺寸} 不一樣`);
+      else if (sizeKey(size)) passed.push(`${L}對到產品，尺寸相符`);
+      else passed.push(`${L}對到產品`);
+    } else if (!pmErr) {
+      if (t === 'divider') add('yellow', `${L}沒有對到產品資料`);
+      else add('red', st.cands.length ? `${L}有幾個很像的產品，還沒點選` : `${L}找不到一樣的產品（新產品要存成新產品，或確認內容沒錯）`);
+    }
+    // 用紙
+    if (t === 'die') {
+      const e = dieEff({it, P, cust: curCust(), product: ival(it, 'product'), size, raw: mat});
+      if (!e.text) add('red', '斬盒／套板沒有用紙');
+      else if (e.src === 'guess' || e.src === 'pending' || /請確認/.test(e.text)) add('yellow', `${L}用紙 ${e.text.replace(GUESS_TAG, '（推算）').replace(PEND_TAG, '（本子待確認）')} 要確認`);
+      else if (!e.per) add('yellow', `${L}不知道一張做幾個`);
+      else if (e.manual && e.auto.text && matKey(e.auto.text) !== matKey(e.text)) add('yellow', `${L}用紙 ${e.text} 和用紙表的 ${e.auto.text} 不一樣`);
+      else passed.push(`${L}用紙相符`);
+    } else if (size && sizeKey(size)) {
+      const formula = calcMaterial(size, slot, P, t), used = mat || formula;
+      const db = p && p.用紙 && sizeKey(p.尺寸) === sizeKey(size) ? [p.用紙, slot === 'outer' ? splitMat(p.用紙, size, p.箱型 || '外箱', p.層數 || 5) : p.用紙] : [];
+      if (!used) add('yellow', `${L}算不出用紙`);
+      else if ([formula, ...db].some(x => x && matSig(x) === matSig(used))) passed.push(`${L}用紙和${formula && matSig(formula) === matSig(used) ? '公式' : '產品資料'}相符`);
+      else add('yellow', `${L}用紙 ${used}，公式算的是 ${formula || '（算不出）'}${db[0] ? `，產品資料是 ${db[0]}` : ''}`);
+    }
+    // 重複：同一張單裡、或訂單紀錄裡已經有一樣的
+    const mine = x => [qtyFirst(x[slot + '_qty']), sizeKey(x[slot + '_size']) || matKey(x[slot + '_material']), plainText(x.front_mark), plainText(x.side_mark), plainText(x.inner_mark)].join('|');
+    const cur = k => ({[slot + '_qty']: ival(it, slot + '_qty'), [slot + '_size']: size, [slot + '_material']: mat, front_mark: ival(it, 'front_mark'), side_mark: ival(it, 'side_mark'), inner_mark: ival(it, 'inner_mark')});
+    const me = mine(cur()), myName = plainText(ival(it, 'product'));
+    const idx = recognizedItems.indexOf(it);
+    const twin = recognizedItems.findIndex((x, j) => j < idx && !x._skip && x !== it && typeOf(x) === t && plainText(ival(x, 'product')) === myName &&
+      mine({[slot + '_qty']: ival(x, slot + '_qty'), [slot + '_size']: ival(x, slot + '_size'), [slot + '_material']: ival(x, slot + '_material'), front_mark: ival(x, 'front_mark'), side_mark: ival(x, 'side_mark'), inner_mark: ival(x, 'inner_mark')}) === me);
+    if (twin >= 0) add('yellow', `和這張單的第 ${twin + 1} 筆一模一樣，確認是不是讀重複`);
+    if (pastOrders && !it._saved) {
+      const names = [myName, p && plainText(p.品名)].filter(Boolean), no = ival(it, 'order_no'), due = ival(it, 'delivery_date');
+      const o = slot === 'outer' ? {size:4, mat:5, qty:6} : {size:7, mat:8, qty:9};
+      const dup = pastOrders.find(r => r[2] === curCust() && qtyFirst(r[o.qty]) && qtyFirst(r[o.qty]) === qtyFirst(qty) &&
+        (sizeKey(size) ? sizeKey(r[o.size]) === sizeKey(size) : matKey(r[o.mat]) === matKey(mat)) &&
+        (p && r[29] ? r[29] === p.產品ID : names.includes(plainText(r[3]))) &&
+        (no ? String(r[28] || '').trim() === no : due && fmtD(r[10]) === due) &&
+        (slot === 'outer' ? plainText(r[11]) + plainText(r[12]) === plainText(ival(it, 'front_mark')) + plainText(ival(it, 'side_mark')) : true));
+      if (dup) add('yellow', `可能重複接單：訂單紀錄已有同客戶、同品項、同數量（${String(dup[1]).split(' ')[0]} 存的${dup[28] ? '，單號 ' + dup[28] : ''}）`);
+    }
+    // 麥頭：和同一個產品上一張訂單比文字（數字不比）
+    if (pastOrders && p && t !== 'divider') {
+      const now = slot === 'outer' ? ival(it, 'front_mark') + ival(it, 'side_mark') : ival(it, 'inner_mark');
+      const prev = [...pastOrders].reverse().find(r => r[29] === p.產品ID && (String(r[11] || '') + String(r[12] || '')).trim());
+      if (prev) {
+        if (markKey(String(prev[11] || '') + String(prev[12] || '')) !== markKey(now)) add('yellow', `${L}麥頭文字和上次不一樣，請對照`);
+        else passed.push(`${L}麥頭文字和上次相同`);
+      }
+    }
+  });
+  // 單價 × 數量 ＝ 金額（整張單只有一個數量時才驗）
+  const {price, amount} = priceOf(it), q = qtyFirst(ival(it, slots[0] + '_qty'));
+  let qtyChecked = false;
+  if (slots.length === 1 && price && amount && q) {
+    if (Math.abs(price * q - amount) <= 1) { passed.push(`數量驗算相符：${price} × ${q} ＝ ${amount}`); qtyChecked = true; }
+    else add('yellow', `金額對不起來：單價 ${price} × 數量 ${q} ＝ ${Math.round(price * q * 100) / 100}，單上金額是 ${amount}`);
+  }
+  // 日期
+  const od = ival(it, 'order_date'), dd = ival(it, 'delivery_date');
+  if (!dd) add('yellow', '沒有交貨日期');
+  else if (!validDate(dd)) add('yellow', `交貨日期「${dd}」不完整或看不懂`);
+  else if (od && validDate(od) && validDate(dd) < validDate(od)) add('yellow', '交貨日期比訂貨日期早');
+  else passed.push('交貨日期正常');
+  if (od && !validDate(od)) add('yellow', `訂貨日期「${od}」不完整或看不懂`);
+  if (pastOrdersErr) add('yellow', '讀不到訂單紀錄，重複和麥頭沒有查核到');
+  else if (!pastOrders) return {level:'wait', issues, passed, open: issues, qtyChecked};
+  // 老闆按過「看過了」的不再算（內容一改，訊息會變，就要重新看）
+  const open = issues.filter(i => !(it._ack || {})[i.msg]);
+  const level = open.some(i => i.lv === 'red') ? 'red' : open.length ? 'yellow' : 'green';
+  return {level, issues, passed, open, qtyChecked};
+}
+const LIGHT = {red:'🔴', yellow:'🟡', green:'🟢', wait:'⏳'};
+// 記下第一次查核完的燈號（老闆還沒改之前），之後算「綠燈卻讀錯」用
+function noteFirstLight(it, r) {
+  if (!it._first && r.level !== 'wait' && currentCustomer && !pastOrdersErr && !pmErr)
+    it._first = {level: r.level, msgs: r.issues.map(i => i.msg), qtyChecked: !!r.qtyChecked};
+}
+function renderCheck() {
+  const box = $('checkPanel'); if (!box) return;
+  const it = curItem();
+  if (!it) { box.style.display = 'none'; return; }
+  const res = recognizedItems.map(x => (x._saved || x._skip) ? null : checkItem(x));
+  res.forEach((r, i) => { if (r) noteFirstLight(recognizedItems[i], r); });
+  const r = res[recognizedIndex];
+  if (recognizedItems.length > 1) renderChips(res);
+  if (!r) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  box.className = 'check-panel ' + r.level;
+  const title = {red:'缺資料或沒對到，處理完才能存', yellow:'有疑問，請看下面幾項', green:'規則檢查通過', wait:'查核中…'}[r.level];
+  let h = `<div class="ck-title">${LIGHT[r.level]} ${title}</div>`;
+  h += r.open.map(i => `<div class="ck-row"><span>${i.lv === 'red' ? '🔴' : '🟡'} ${esc(i.msg)}</span>${/還沒選客戶|沒有數量|沒有尺寸，也沒有用紙/.test(i.msg) ? '' : `<button type="button" class="ck-ok" data-msg="${esc(i.msg)}">✓ 看過了</button>`}</div>`).join('');
+  if (r.level === 'green') h += `<div class="ck-note">${r.qtyChecked ? '數量已用金額驗算。' : '⚠ 數量沒有辦法驗算，請自己看。'}試跑期間仍請看過原單再存。</div>`;
+  if (r.passed.length) h += `<details><summary>通過 ${r.passed.length} 項</summary>${r.passed.map(x => `<div>✓ ${esc(x)}</div>`).join('')}</details>`;
+  const wasOpen = !!box.querySelector('details[open]');
+  box.innerHTML = h;
+  if (wasOpen && box.querySelector('details')) box.querySelector('details').open = true;
+  box.querySelectorAll('.ck-ok').forEach(b => b.onclick = () => { (it._ack = it._ack || {})[b.dataset.msg] = true; renderCheck(); });
+}
+let checkTimer = null;
+const queueCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(renderCheck, 250); };
+// 存檔前：還有紅燈就停下來
+function blockedByCheck(it) {
+  if (!it) return false;
+  const r = checkItem(it); noteFirstLight(it, r);
+  if (r.level === 'wait') { alert('還在查核中，請等幾秒再按一次儲存。'); return true; }
+  if (r.level !== 'red') return false;
+  renderCheck();
+  alert('這筆還有紅燈，先處理才能存：\n\n' + r.open.filter(i => i.lv === 'red').map(i => '・' + i.msg).join('\n') + '\n\n內容沒錯的話，按那一項右邊的「✓ 看過了」。');
+  $('checkPanel').scrollIntoView({block:'center'});
+  return true;
+}
+// 每存一筆記一列「查核紀錄」；修正紀錄一起送。傳送失敗要讓老闆看到，不能悄悄漏掉
+async function sendCheckLog(d, it, fixes) {
+  if (!it) return;
+  const f = it._first || {level:'', msgs:[]};
+  try {
+    const r = await gasPost({action:'logCheck', customer:d.customer, product:(it._orig && it._orig.product) || d.product,
+      light:{red:'紅', yellow:'黃', green:'綠'}[f.level] || '沒查到', issues:f.msgs.join('；'), qtyChecked:f.qtyChecked ? '是' : '',
+      changed:fixes.map(x => x.field).join('、'), changedCount:fixes.length,
+      list:fixes});
+    if (!r.success) throw new Error(r.error || '寫入失敗');
+  } catch (e) { logFailed = true; }
+}
+let logFailed = false;
+function warnLogFail() {
+  if (!logFailed) return; logFailed = false;
+  showStatus('warning', '訂單已存好，但「查核紀錄」沒有記到（訂單不受影響）。如果一直出現，請告訴 Claude。');
+}
+
 // ═══ 記錄老闆修正過的欄位（寫到試算表「辨識修正紀錄」，之後拿來補客戶讀單筆記） ═══
 // AI 原本讀到的值（和 fillForm 放進畫面的格式一樣）
 function snapOrig(it){
@@ -2405,16 +2584,13 @@ function collectCorrections(d, it){
     return out;
   }catch(e){ return []; }
 }
-function sendCorrections(d, it, list){
-  if(!list || !list.length) return;
-  gasPost({action:'saveCorrections', customer:d.customer, product:(it&&it._orig&&it._orig.product)||d.product, list}).catch(()=>{});
-}
 
 $('saveBtn').addEventListener('click', async()=>{
   const d=getFormData();
   if(needCustomer(d)) return;
   const isEdit = !!editingOrderId;
   if($('saveBtn').disabled) return;          // 存檔中，避免連按存兩次
+  if(!isEdit && blockedByCheck(d._item)) return;
   if(lacksTiming(d._type, d._item)) { alert('這筆要印刷，請先選「先印再加工」或「加工回來再印」，才能排程。\n（還不確定的話，排程改選「先不排」）'); return; }
   showStatus('loading', isEdit ? '更新試算表中...' : '儲存到 Google 試算表...');
   saveBtnState('busy');
@@ -2426,7 +2602,7 @@ $('saveBtn').addEventListener('click', async()=>{
     const rowsToSave = buildRows(d, 'O'+Date.now());
     await postRows(rowsToSave);
     if(!isEdit) await sendMarkPages(d, rowsToSave);
-    sendCorrections(d, d._item, fix);
+    const logging = isEdit ? null : sendCheckLog(d, d._item, fix);
     if(!isEdit && d._item) lastSave.items.push(d._item);
     markRecent(d.customer); if(!isEdit) markProductsUsed(d._pm); rememberPrint(d._item, d._pm);
     if(!isEdit){ try{ const n=await uploadPending(d); if(n) showStatus('loading','麥頭照片已上傳…'); }catch(pe){ alert('訂單已存好，但麥頭照片上傳失敗：'+pe.message+'\n\n照片還留在這一筆，修好後按「重試上傳」就好，不用重拍。'); setTimeout(renderMk,50); } }
@@ -2450,6 +2626,8 @@ $('saveBtn').addEventListener('click', async()=>{
       showStatus('success', total>1 ? `✓ 這筆已儲存，${recognizedItems.filter(x=>x._saved).length}/${total} 筆存好了` : '✓ 訂單已儲存到 Google 試算表！');
       saveBtnState('done'); bigToast(true, '已存好', total>1 ? `${recognizedItems.filter(x=>x._saved).length}/${total} 筆存好了` : '已存到 Google 試算表');
     }
+    renderCheck();
+    if (logging) logging.then(warnLogFail);
   }catch(e){ showStatus('error','儲存失敗：'+e.message); saveBtnState(); bigToast(false,'沒有存成功',plain(e.message)); }
 });
 
@@ -2460,10 +2638,14 @@ async function saveAll(){
   if(needCustomer(d0)) return;
   const todo=recognizedItems.map((it,i)=>i).filter(i=>!recognizedItems[i]._saved && !recognizedItems[i]._skip);
   if(!todo.length) return;
+  const red=todo.find(i=>{ const r=checkItem(recognizedItems[i]); noteFirstLight(recognizedItems[i], r); return r.level==='red'||r.level==='wait'; });
+  if(red!==undefined) { showRecognizedItem(red); setTimeout(()=>blockedByCheck(recognizedItems[red]), 400); return; }
+  const yellow=todo.filter(i=>checkItem(recognizedItems[i]).level==='yellow');
+  if(yellow.length && !confirm(`第 ${yellow.map(i=>i+1).join('、')} 筆是黃燈（有疑問）。\n\n都看過原單、確定要一起存嗎？`)) return;
   const miss=todo.find(i=>lacksTiming(recognizedItems[i]._type||guessType(recognizedItems[i]), recognizedItems[i]));
   if(miss!==undefined) { showRecognizedItem(miss); alert(`第 ${miss+1} 筆要印刷，請先選「先印再加工」或「加工回來再印」，才能排程。`); return; }
   $('saveAllBtn').disabled=true; saveBtnState('busy'); beginSave();
-  const ts=Date.now(); let done=0; const photoFails=[];
+  const ts=Date.now(); let done=0; const photoFails=[], logs=[];
   try{
     for (const i of todo){
       showStatus('loading', `儲存中… ${done+1}/${todo.length}`);
@@ -2475,7 +2657,7 @@ async function saveAll(){
       const rowsToSave = buildRows(d, 'O'+ts+'-'+(i+1));
       await postRows(rowsToSave);
       await sendMarkPages(d, rowsToSave);
-      sendCorrections(d, d._item, fix);
+      logs.push(sendCheckLog(d, d._item, fix));
       lastSave.items.push(recognizedItems[i]);
       markProductsUsed(d._pm); rememberPrint(d._item, d._pm);
       try{ await uploadPending(d); }catch(pe){ photoFails.push(`第 ${i+1} 筆：${pe.message}`); }
@@ -2491,7 +2673,8 @@ async function saveAll(){
     showStatus('error', `存到第 ${done+1} 筆時失敗：${e.message}。已存好的 ${done} 筆不會重複存，再按一次「一起存」即可。`);
     saveBtnState(); showUndo(); bigToast(false, `第 ${done+1} 筆沒存成功`, `已存好 ${done} 筆，再按一次「一起存」即可`);
   }
-  renderChips();
+  renderChips(); renderCheck();
+  Promise.all(logs).then(warnLogFail);
 }
 
 // ── 日期補年份：「9/29」→「2026/9/29」；交貨月份比訂貨小就算隔年 ──
