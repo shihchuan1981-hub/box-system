@@ -1257,13 +1257,15 @@ function renderPM() {
       const p = st.prod, warns = [];
       if (sizeKey(size) && sizeKey(p.尺寸) && sizeKey(size) !== sizeKey(p.尺寸)) warns.push(`訂單尺寸 ${esc(size)}，資料庫是 ${esc(p.尺寸)}，客戶可能改規格了。用紙會照新尺寸算；要存成新規格請按「不是這個」`);
       const mv = $(SLOT[slot].mat).value;
-      if (p.用紙 && mv && matKey(mv) !== matKey(p.用紙)) warns.push(`訂單寫用紙 ${esc(mv)}，資料庫是 ${esc(p.用紙)}（目前照訂單）`);
+      // 資料庫存的是單張長度；超過二片接門檻的外箱先換成「×2張」再比、再顯示
+      const dbMat = p.用紙 && slot === 'outer' ? splitMat(p.用紙, p.尺寸, p.箱型 || '外箱', p.層數 || 5) : p.用紙;
+      if (p.用紙 && mv && matKey(mv) !== matKey(p.用紙) && matKey(mv) !== matKey(dbMat)) warns.push(`訂單寫用紙 ${esc(mv)}，資料庫是 ${esc(dbMat)}（目前照訂單）`);
       const print = p.印刷 === '不印' ? '不印' : (p.印刷 || ((p.照片 || p.正嘜 || p.側嘜 || currentCustomer.frontMark || currentCustomer.sideMark) ? '有印' : '未確認'));
       h = `<div class="pm-head"><span class="pm-title ok">✓ ${L}對到產品${st.picked ? '' : '（自動）'}</span>
           <span><button type="button" class="pm-btn" onclick="openSearch('${slot}')">換一個</button> <button type="button" class="pm-btn" onclick="unmatchProduct('${slot}')">不是這個</button></span></div>
         <div class="pm-info"><b>${esc(p.品名)}</b>
           <span>箱型 <em>${esc(p.箱型 || '－')}</em></span><span>尺寸 <em>${esc(p.尺寸 || '－')}</em></span>
-          <span>用紙 <em>${esc(p.用紙 || '－')}</em></span><span>材質 <em>${esc(p.材質 || '－')}${p.層數 ? `（${esc(p.層數)}層）` : ''}</em></span>
+          <span>用紙 <em>${esc(dbMat || '－')}</em></span><span>材質 <em>${esc(p.材質 || '－')}${p.層數 ? `（${esc(p.層數)}層）` : ''}</em></span>
           ${p.紙色 ? `<span>紙色 <em>${esc(p.紙色)}</em></span>` : ''}<span>印刷 <em>${print}</em></span>
           <span>上次出貨 <em>${esc(p.最後出貨 || '－')}</em>${+p.出貨次數 ? `（${esc(p.出貨次數)} 次）` : ''}</span></div>
         ${warns.map(w => `<div class="pm-warn">⚠ ${w}</div>`).join('')}
