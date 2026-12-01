@@ -731,7 +731,7 @@ const isIn = t => t === 'inner' || t === 'divider';
 const defKind = (slot, t = boxType) => slot === 'outer' ? (t === 'die' ? (dieName() === '套板' ? '套板' : '斬式') : '外箱') : (t === 'divider' ? '隔板' : '內箱');
 const defLayer = (slot, t = boxType) => slot === 'outer' && t !== 'die' ? 5 : 3;
 const slotName = (slot, t = boxType) => slot === 'outer' ? (t === 'die' ? dieName() : '外箱') : (t === 'divider' ? '隔板' : '內盒');
-const kindOf = (slot, P = pm, t = boxType) => (P && P[slot].prod && P[slot].prod.箱型) || defKind(slot, t);
+const kindOf = (slot, P = pm, t = boxType) => (P && P[slot].prod && P[slot].prod.箱型) || (slot === 'inner' && P && P.lid ? '上下蓋' : defKind(slot, t));
 const layerOf = (slot, P = pm, t = boxType) => Number(P && P[slot].prod && P[slot].prod.層數) || defLayer(slot, t);
 const curItem = () => editingOrderId ? null : recognizedItems[recognizedIndex];
 // 讀寫一筆品項的欄位：畫面上這一筆讀表單，其他筆讀資料
@@ -789,6 +789,8 @@ async function refreshProducts() {
 function matchItem(it, list) {
   if (!it) return;
   if (!it._pm || it._pm.custId !== currentCustomer.id) it._pm = Object.assign(newPM(), {custId: currentCustomer.id});
+  moveLidToInner(it, list);
+  if (it._lidHint) it._pm.lid = true;   // 還沒對到產品時，用紙也照上下蓋算
   slotsOf(it).forEach(slot => {
     const st = it._pm[slot];
     if (st.prod || st.picked) return;
@@ -836,7 +838,35 @@ function applyTo(it, slot, p, manual) {
 function curOrTemp() { const it = curItem(); if (it) { it._pm = pm; return it; } return {_pm: pm}; }
 function applyProduct(slot, p, manual) { applyTo(curOrTemp(), slot, p, manual); renderPM(); if (typeof renderChips === 'function' && recognizedItems.length > 1) renderChips(); }
 function unmatchProduct(slot) { const st = pm[slot]; st.prod = null; st.picked = true; st.cands = []; st.open = true; renderPM(); }
-const kindFits = (p, slot) => !p.箱型 || (slot === 'outer') === OUTER_KINDS.includes(p.箱型);
+// 一般上下蓋是內盒，特製的才是外箱 → 上下蓋產品兩邊都能點（點了不會把類型換掉）；用紙都照上下蓋算
+const kindFits = (p, slot) => !p.箱型 || p.箱型 === '上下蓋' || (slot === 'outer') === OUTER_KINDS.includes(p.箱型);
+// 讀成外箱的上下蓋（單上寫「上下蓋」，或最像的產品箱型是上下蓋）→ 整筆搬到內盒。品名、備註有寫「外箱」的不搬。只做一次，老闆之後改類型不會被改回來
+function moveLidToInner(it, list) {
+  const t = typeOf(it);
+  if (t === 'inner' && /上下蓋/.test(it._ai || '')) it._lidHint = true;
+  if (it._lidChecked || t !== 'outer' || it._pm.outer.prod || it._pm.outer.picked) return;
+  const name = it._ai || tget(it, 'f_product').trim(), size = tget(it, 'f_outer_size').trim();
+  const text = name + ' ' + (it === curItem() ? $('f_notes').value : (it.notes || ''));
+  const said = /上下蓋/.test(text);
+  const top = list.map(p => ({p, s: prodScore(p, name, size, 'outer')})).sort((a, b) => b.s - a.s || byRecent(a.p, b.p))[0];
+  if (!name && !size) return;
+  it._lidChecked = true;
+  if (/外箱/.test(text)) return;   // 單上寫明是外箱
+  if (!said && !(top && top.s >= 60 && top.p.箱型 === '上下蓋')) return;
+  if (said) it._lidHint = true;
+  [['f_outer_qty','f_inner_qty'], ['f_outer_size','f_inner_size'], ['f_outer_material','f_inner_material'], ['f_front_mark','f_inner_mark']].forEach(([a, b]) => {
+    const cur = it === curItem(), ka = a.slice(2), kb = b.slice(2);   // 欄位名＝畫面 id 去掉 f_
+    const v = String((cur ? $(a).value : it[ka]) || ''), old = String((cur ? $(b).value : it[kb]) || '');
+    if (v && !old.trim()) { it[kb] = v; if (cur) $(b).value = v; }
+    it[ka] = ''; if (cur) $(a).value = '';
+  });
+  const o = it._orig;
+  if (o) { ['qty','size','material'].forEach(k => { o['inner_' + k] = o['outer_' + k]; o['outer_' + k] = ''; }); o.inner_mark = o.front_mark; o.front_mark = ''; }
+  if (it.print_outer) { it.print_inner = it.print_outer; delete it.print_outer; }
+  if (it._page && it._page.outer) { it._page.inner = it._page.outer; delete it._page.outer; }
+  it._type = 'inner';
+  if (it === curItem()) setBoxType('inner');
+}
 function pickProduct(slot, id) {
   const p = (prodCache[currentCustomer && currentCustomer.id] || []).find(x => x.產品ID === id);
   if (!p) return;
@@ -857,7 +887,7 @@ function openSearch(slot) { pm[slot].open = true; renderPM(); const q = document
 function searchProducts(slot, q) {
   const list = prodCache[currentCustomer.id] || [];
   const nk = nameKey(q); if (!nk) return [];
-  const fit = p => !!p.箱型 && (slot === 'outer') === OUTER_KINDS.includes(p.箱型);
+  const fit = p => !!p.箱型 && kindFits(p, slot);
   // 品名一模一樣的排最前面，再來是開頭一樣的；不然打「5*4」會被一堆「41.5*5.5*4」擠掉
   const rank = p => { const ns = aliasesOf(p).map(nameKey); return ns.includes(nk) ? 3 : ns.some(n => n.startsWith(nk)) ? 2 : nameKey(p.尺寸) === nk ? 2 : 1; };
   return list.filter(p => aliasesOf(p).some(n => nameKey(n).includes(nk)) || nameKey(p.尺寸).includes(nk))
@@ -1299,7 +1329,7 @@ function newProductForm(slot) {
   const nm = (it && it._ai) || $('f_product').value.trim();
   return `<div class="pm-new">🆕 新產品：
     <input id="np_name_${slot}" value="${esc(nm)}" placeholder="品名">
-    <select id="np_kind_${slot}" onchange="$('np_layer_${slot}').value=['內箱','斬式','套板','隔板'].includes(this.value)?'3':'5'">${kinds.map(k => `<option${k === defKind(slot) ? ' selected' : ''}>${k}</option>`).join('')}</select>
+    <select id="np_kind_${slot}" onchange="$('np_layer_${slot}').value=['內箱','斬式','套板','隔板'].includes(this.value)?'3':'5'">${kinds.map(k => `<option${k === (slot === 'inner' && pm.lid ? '上下蓋' : defKind(slot)) ? ' selected' : ''}>${k}</option>`).join('')}</select>
     <select id="np_layer_${slot}"><option value="5"${npLayer(slot) === 5 ? ' selected' : ''}>五層</option><option value="3"${npLayer(slot) === 3 ? ' selected' : ''}>三層</option></select>
     <button type="button" class="pm-btn go" onclick="saveNewProduct('${slot}', this)">存成新產品</button></div>`;
 }
