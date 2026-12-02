@@ -838,8 +838,8 @@ function applyTo(it, slot, p, manual) {
 function curOrTemp() { const it = curItem(); if (it) { it._pm = pm; return it; } return {_pm: pm}; }
 function applyProduct(slot, p, manual) { applyTo(curOrTemp(), slot, p, manual); renderPM(); if (typeof renderChips === 'function' && recognizedItems.length > 1) renderChips(); }
 function unmatchProduct(slot) { const st = pm[slot]; st.prod = null; st.picked = true; st.cands = []; st.open = true; renderPM(); }
-// 一般上下蓋是內盒，特製的才是外箱 → 上下蓋產品兩邊都能點（點了不會把類型換掉）；用紙都照上下蓋算
-const kindFits = (p, slot) => !p.箱型 || p.箱型 === '上下蓋' || (slot === 'outer') === OUTER_KINDS.includes(p.箱型);
+// 一般上下蓋是內盒，特製的才是外箱 → 上下蓋、AB式（可洲的白色內盒就是 AB式）兩邊都能點（點了不會把類型換掉）；用紙都照產品算
+const kindFits = (p, slot) => !p.箱型 || p.箱型 === '上下蓋' || p.箱型 === 'AB式' || (slot === 'outer') === OUTER_KINDS.includes(p.箱型);
 // 讀成外箱的上下蓋（單上寫「上下蓋」，或最像的產品箱型是上下蓋）→ 整筆搬到內盒。品名、備註有寫「外箱」的不搬。只做一次，老闆之後改類型不會被改回來
 function moveLidToInner(it, list) {
   const t = typeOf(it);
