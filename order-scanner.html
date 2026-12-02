@@ -1049,6 +1049,7 @@ function paperOrderHTML(nd, pieces, label) {
     ? `<div>預估紙價 <b>NT$${b.cost.toLocaleString()}</b> 含稅（${b.unit} 元/㎡ × ${b.area.toFixed(0)}㎡${b.fee ? `，含未滿 ${V.smallM} 米加價 ${b.fee}` : ''}）</div>`
     : `<div class="alt">${paperPrice.length ? `紙價表沒有「${esc(nd.mat || '這個材質')}」的單價` : '紙價表還沒填單價'}，目前先比用紙面積（填了就會比總價）</div>`;
   return `<div class="pord"><div class="stk-head">📄 訂紙建議（${esc(r.vendor)}）${label || ''}</div>
+    ${nd.white ? '<div style="color:var(--accent);font-weight:700">⚪ 這筆要訂「白色紙」（跟紙廠講清楚）</div>' : ''}
     <div>紙箱用紙：<b>${nd.A}×${nd.B}${nd.per > 1 ? ` ×${nd.per}張（二片接）` : ''}</b> 台分</div>
     <div>訂 <b>${b.W} 台分（${b.mm}mm）× ${b.orderM} 米</b>（長 ${Math.round(b.orderM / TAIFEN_M).toLocaleString()} 台分）${b.k > 1 ? `，剖 ${b.k} 條` : ''}・約 ${b.area.toFixed(0)}㎡・做 ${r.pieces} 片、多出 ${b.extra} 片・損耗 ${(Math.max(b.waste, 0) * 100).toFixed(1)}%</div>
     ${money}
@@ -1189,6 +1190,11 @@ function confirmDiePaper() {
   renderDie(); renderStock();
 }
 
+// 品名寫了「白色」或「(白)」→ 這筆要用白色紙
+function nameWhite() {
+  const it = curItem();
+  return /白色|[（(]白[）)]/.test([it ? it.product : '', it && it._ai, $('f_product').value].join(' '));
+}
 function stockNeed(slot) {
   const t = boxType;
   if (slot === 'outer' ? !isOut(t) : !isIn(t)) return null;
@@ -1199,7 +1205,7 @@ function stockNeed(slot) {
     const qty = qtyNum($('f_outer_qty').value), per = e.per || (e.manual ? 1 : null);
     const P = pm.outer && pm.outer.prod, sz = parseSize($(S.size).value) || {};
     return {A:ps.A, B:ps.B, per:1, n:per, noN:!e.per, qty, need: dieSheets(qty, per), mat: e.row && e.row.材質 ? dieMatCode(e.row) : (P && P.材質) || '',
-      white: e.row && e.row.材質 ? /白/.test(e.row.材質) : !!(P && /白/.test(P.紙色 || '')), w: sz.w, h: sz.h, kind: kindOf('outer'),
+      white: nameWhite() || (e.row && e.row.材質 ? /白/.test(e.row.材質) : !!(P && /白/.test(P.紙色 || ''))), w: sz.w, h: sz.h, kind: kindOf('outer'),
       layer: +dieOf(curItem()).layer, die:true, auto:!e.manual, split:false, supplier: (e.row && e.row.供應商) || '', minQty: parseInt(e.row && e.row.最低訂量, 10) || 0,
       unit: e.row && /組1張/.test(e.row.備註 || '') ? '組' : '個',
       check: e.src === 'guess' || e.src === 'pending' || /請確認/.test(e.text)};
@@ -1211,7 +1217,7 @@ function stockNeed(slot) {
   const m = use.match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)/); if (!m) return null;
   const n = use.match(/×\s*(\d+)\s*張/), per = n ? +n[1] : 1;
   const qty = parseInt(String($(slot === 'outer' ? 'f_outer_qty' : 'f_inner_qty').value).replace(/[^\d]/g, ''), 10) || 0;
-  const P = pm[slot] && pm[slot].prod, white = !!(P && /白/.test(P.紙色 || ''));
+  const P = pm[slot] && pm[slot].prod, white = nameWhite() || !!(P && /白/.test(P.紙色 || ''));
   const sz = parseSize($(S.size).value) || {};
   return {A:+m[1], B:+m[2], per, qty, mat:(P && P.材質) || '', w: sz.w, h: sz.h, kind: die ? kindOf('outer') : kindOf(slot), need:Math.ceil(qty * per * (1 + STK.loss)), layer, white, die, auto:!raw, split: use !== raw && !!raw};
 }
@@ -2794,7 +2800,7 @@ $('printBtn').addEventListener('click',()=>{
       <div class="po-cell"><div class="po-cell-label">${slotName('outer')}（長×寬×高）</div><div class="po-cell-value mono big">${esc(d.outer_size)||'－'}</div></div>
       <div class="po-cell"><div class="po-cell-label">${slotName('outer')}用紙（台分）</div><div class="po-cell-value mono big red">${esc(boxType==='die'?dieEffOf(d).text:outerM)||'－'}</div></div>
       <div class="po-cell"><div class="po-cell-label">${slotName('outer')}數量</div><div class="po-cell-value big red">${esc(d.outer_qty)||'－'}</div></div>`}
-      ${boxType==='die'?(()=>{ const x=dieOf(curItem()), pr=printOf(curItem(),'outer').v==='是'; return `<div class="po-cell span3"><div class="po-cell-label">${esc(x.name)}加工</div><div class="po-cell-value big">${x.layer==='5'?'五層':'三層'}・${x.source==='庫存裁切'?'庫存紙裁切':'訂紙'}${(()=>{ const n=dieSheets(qtyNum(d.outer_qty), dieEffOf(d).per); return n?` ${n} 張`:''; })()}・${!pr?'不印':x.timing==='紙廠印'?'紙廠印刷，直送加工廠':x.timing==='先印'?'先印再加工':x.timing==='後印'?'加工回來再印':'⚠ 印刷順序未定'}・${x.back?'回廠裝釘':'加工好直接出貨'}</div></div>`; })():''}
+      ${boxType==='die'?(()=>{ const x=dieOf(curItem()), pr=printOf(curItem(),'outer').v==='是'; return `<div class="po-cell span3"><div class="po-cell-label">${esc(x.name)}加工</div><div class="po-cell-value big">${x.layer==='5'?'五層':'三層'}・${x.source==='庫存裁切'?'庫存紙裁切':'訂紙'}${(()=>{ const n=dieSheets(qtyNum(d.outer_qty), dieEffOf(d).per); return n?` ${n} 張`:''; })()}・${!pr?'不印':x.timing==='紙廠印'?'紙廠印刷，直送加工廠':x.timing==='先印'?'先印再加工':x.timing==='後印'?'加工回來再印':'⚠ 印刷順序未定'}・${x.back?'回廠裝釘':'加工好直接出貨'}${nameWhite()?'・⚪白色紙':''}</div></div>`; })():''}
       ${isIn(boxType)?`
       <div class="po-cell"><div class="po-cell-label">${slotName('inner')}（長×寬×高）</div><div class="po-cell-value mono big">${esc(d.inner_size)||'－'}</div></div>
       <div class="po-cell"><div class="po-cell-label">${slotName('inner')}用紙（台分）</div><div class="po-cell-value mono big" style="color:#b7770d">${esc(innerM)}</div></div>
