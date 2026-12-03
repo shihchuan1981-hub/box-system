@@ -2457,7 +2457,9 @@ function checkItem(it) {
     const L = slotName(slot, t), st = P[slot], size = ival(it, slot + '_size'), mat = ival(it, slot + '_material'), qty = ival(it, slot + '_qty');
     // 數量
     if (!qtyFirst(qty)) add('red', `${L}沒有數量`);
-    if (!size && !mat) add('red', `${L}沒有尺寸，也沒有用紙`);
+    // 斬盒：手寫本已經帶出用紙（例如豐錥只寫 30×20×10cm），就不算沒有用紙
+    const dieHasPaper = t === 'die' && !!dieEff({it, P, cust: curCust(), product: ival(it, 'product'), size, raw: mat}).text;
+    if (!size && !mat && !dieHasPaper) add('red', `${L}沒有尺寸，也沒有用紙`);
     else if (t !== 'divider' && t !== 'die' && size && !sizeKey(size)) add('yellow', `${L}尺寸「${size}」不是完整的長×寬×高`);
     // 產品
     const p = st.prod;
