@@ -798,7 +798,17 @@ async function refreshProducts() {
   try { list = await loadProducts(c); } catch (e) { pmErr = e.message; }
   pmLoading = false;
   if (currentCustomer !== c) return;          // 載入中途換了客戶
-  if (list) recognizedItems.forEach(x => matchItem(x, list));
+  if (list) {
+    recognizedItems.forEach(x => matchItem(x, list));
+    // 對到產品才知道是上下蓋 → 這時補下蓋
+    if (curItem()) formToItem();
+    if (addBases()) {
+      recognizedItems.forEach(x => matchItem(x, list));
+      $('multiNav').classList.add('show');
+      $('multiNavText').textContent = `上下蓋已補下蓋，共 ${recognizedItems.length} 筆，目前第 ${recognizedIndex+1} 筆`;
+      renderChips();
+    }
+  }
   renderPM();
 }
 
@@ -2272,6 +2282,7 @@ async function analyze(){
     recognizedItems = recognizedItems.flatMap(splitLidBase);
     recognizedItems = recognizedItems.map(applyDieHint);
     recognizedItems.forEach(it=>{ it._orig=snapOrig(it); });
+    addBases();
     loadPastOrders();   // 查重複、比麥頭用
     await attachMarkPages(recognizedItems);   // 多頁訂單：把麥頭那一頁當麥頭照片附上去   // 記下 AI 原本讀到的值，存檔時比對老闆改了哪裡
     editingOrderId=null;
@@ -2400,6 +2411,34 @@ function applyDieHint(d){
   return d;
 }
 // 上下蓋：單上同時寫蓋、底兩個尺寸（例如「蓋299*148*57，底295*144*57」）→ 拆成蓋、底兩筆內盒，數量相同
+// 上下蓋一定有上蓋和下蓋：單上只寫一個尺寸 → 自動補一筆下蓋（長、寬、高各減 1 分），數量相同。單上有寫下蓋尺寸的照單上
+function addBases(){
+  let added=0;
+  for(let i=0;i<recognizedItems.length;i++){
+    const d=recognizedItems[i];
+    if(d._baseDone || d._saved || d._skip) continue;
+    const t=d._type||guessType(d), side=isIn(t)?'inner':'outer';
+    if(t!=='inner' && t!=='outer') continue;
+    const prod=d._pm && d._pm[side] && d._pm[side].prod;
+    const text=[d._ai,d.product,d.notes].join(' ');
+    if(!(/上下蓋/.test(text) || (prod && prod.箱型==='上下蓋'))) continue;
+    const name=String(d.product||'');
+    if(/[(（](下蓋|底)[)）]|下蓋$/.test(name.replace(/上下蓋/g,''))) continue;   // 這筆本身就是下蓋
+    const k=sizeKey(d[side+'_size']); if(!k) continue;
+    d._baseDone=true;
+    const n=k.split('x').map(Number), b=n.map(v=>+(v-1).toFixed(2));
+    const has=recognizedItems.some(x=>x!==d && ['inner_size','outer_size'].some(f=>{ const y=sizeKey(x[f]).split('x').map(Number);
+      return y.length===3 && (y.join()===b.join() || /[(（](下蓋|底)[)）]/.test(x.product||'') && Math.abs(y[0]-n[0])<=5 && Math.abs(y[1]-n[1])<=5); }));
+    if(has) continue;
+    const base={...d, _type:'inner', _lidHint:true, _lidChecked:true, _dieChecked:true, _baseDone:true, _pm:null, _sys:null, _photo:null, _page:null,
+      product:b.join('*')+'(底)', inner_size:b.join('×'), inner_qty:d[side+'_qty']||'', inner_material:'', inner_sheets:'', inner_mark:'',
+      outer_size:'', outer_qty:'', outer_material:'', outer_sheets:'', front_mark:'', side_mark:'', unit_price:'', amount:'', _aiMat:'',
+      notes:[d.notes,'下蓋尺寸為系統推算（上蓋各減1分），請確認'].filter(Boolean).join('；')};
+    base._ai=base.product; base._orig=snapOrig(base);
+    recognizedItems.splice(i+1,0,base); added++; i++;
+  }
+  return added;
+}
 function splitLidBase(d, i, all){
   const text=[d.product,d.notes,d.inner_mark,d.front_mark].join(' ');
   const N='(\\d+(?:\\.\\d+)?)', SZ=N+'\\s*[*xX×＊]\\s*'+N+'\\s*[*xX×＊]\\s*'+N;
@@ -2413,7 +2452,7 @@ function splitLidBase(d, i, all){
   const make=(sz,part)=>({...d, _type:'inner', _lidHint:true, _lidChecked:true, product:sz.join('*')+'('+part+')',
     inner_size:sz.join('×'), inner_qty:d[side+'_qty']||'', inner_material:'', inner_sheets:'', inner_mark:d.inner_mark||d.front_mark||'',
     outer_size:'', outer_qty:'', outer_material:'', outer_sheets:'', front_mark:'', side_mark:''});
-  const a=make(lid,'蓋'), b=make(base,'底'); a._ai=a.product; b._ai=b.product; a._aiMat=b._aiMat='';
+  const a=make(lid,'蓋'), b=make(base,'底'); a._baseDone=b._baseDone=true; a._ai=a.product; b._ai=b.product; a._aiMat=b._aiMat='';
   return [a,b];
 }
 function guessType(d){
