@@ -1022,13 +1022,16 @@ function calcPaperOrder({A, B, qty, per = 1, vendor = 'huafeng', tiers = [], cre
   return {ok:true, vendor:V.name, pieces, cut, mult, priced, crease, best:c, others, tips, warn};
 }
 
-// 壓線位置：五層 (摺邊+1)｜箱高｜(摺邊+1)；三層 摺邊｜箱高｜摺邊；摺邊＝箱寬÷2
+// 壓線位置：摺邊｜箱高｜摺邊，摺邊＝(用紙寬－箱高)÷2，三段加起來一定等於用紙寬
+// （例：用紙 118、箱高 40 → 39｜40｜39。用紙比箱寬＋箱高多出來的部分，平分到兩邊摺邊）
 function creaseLine(nd) {
-  if (!nd.h || !nd.w || !['外箱', '內箱', '斬式'].includes(nd.kind)) return '<div class="alt">這個箱型的壓線位置請自己確認</div>';
-  const five = nd.layer === 5, f = nd.w / 2 + (five ? 1 : 0), sum = 2 * f + nd.h;
-  const n = x => String(Math.round(x * 10) / 10), nm = five ? '摺邊+1' : '摺邊';
-  return `<div>壓線位置（每條紙寬 ${nd.A}）：<b>${n(f)} ｜ ${nd.h} ｜ ${n(f)}</b>（${nm} ｜ 箱高 ｜ ${nm}）</div>` +
-    (Math.abs(sum - nd.A) > 0.01 ? `<div class="tip">⚠ 壓線合計 ${n(sum)} 和用紙寬 ${nd.A} 不同，請確認再報給紙廠</div>` : '');
+  if (!nd.h || !nd.A || !['外箱', '內箱', '斬式'].includes(nd.kind)) return '<div class="alt">這個箱型的壓線位置請自己確認</div>';
+  const f = (nd.A - nd.h) / 2;
+  const n = x => String(Math.round(x * 10) / 10);
+  if (f <= 0) return `<div class="tip">⚠ 箱高 ${nd.h} 比用紙寬 ${nd.A} 還大，壓線位置請自己確認</div>`;
+  const odd = nd.w && Math.abs(f - nd.w / 2) > 3;   // 摺邊和箱寬一半差太多，可能尺寸或用紙填錯
+  return `<div>壓線位置（每條紙寬 ${nd.A}）：<b>${n(f)} ｜ ${nd.h} ｜ ${n(f)}</b>（摺邊 ｜ 箱高 ｜ 摺邊）</div>` +
+    (odd ? `<div class="tip">⚠ 摺邊 ${n(f)} 和箱寬一半（${n(nd.w / 2)}）差很多，請確認尺寸和用紙再報給紙廠</div>` : '');
 }
 
 // 訂紙建議的畫面
