@@ -107,6 +107,17 @@ header .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11p
 .item-chip.cur{border-color:var(--ink);font-weight:700}
 .item-chip.saved{background:var(--success-light);color:var(--success);border-color:#a5d6a7}
 .item-chip.skip{text-decoration:line-through;color:var(--ink-light)}
+/* 批次傳真：一個檔案＝一張單，排隊一張張辨識 */
+.fax-pick{margin:-6px 0 14px}
+.fax-queue{margin:0 0 16px;padding:10px 12px;border:1.5px solid var(--border);border-radius:6px;background:#fff}
+.fax-queue .fq-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:700;margin-bottom:8px}
+.fax-queue .fq-head span:last-child{display:flex;gap:6px;flex-wrap:wrap}
+.fax-queue .fq-chips{display:flex;flex-wrap:wrap;gap:6px}
+.fax-chip{font-size:12px;padding:4px 9px;border-radius:4px;border:1px solid var(--border);background:#fff;cursor:pointer;font-family:inherit}
+.fax-chip.cur{border-color:var(--ink);font-weight:700}
+.fax-chip.saved{background:var(--success-light);color:var(--success);border-color:#a5d6a7}
+.fax-chip.fail{background:#fdecea;color:#c62828;border-color:#ef9a9a}
+.fax-chip.skip{text-decoration:line-through;color:var(--ink-light)}
 /* 客戶搜尋框 */
 .cust-pick{position:relative}
 .field .cust-pick input{font-size:16px;font-weight:700;border:1.5px solid var(--border);background:#fff;padding:9px 40px 9px 12px;margin:0;border-radius:4px}
@@ -278,6 +289,11 @@ tr:hover td{background:var(--accent-light)}
       <p style="margin-top:4px">一張單有好幾頁（例如品項一頁、麥頭一頁）→ 可以一次選好幾張，或按下面「＋再加一頁」</p>
     </div>
   </div>
+  <div class="fax-pick">
+    <label class="btn btn-secondary" for="faxBatchInput" style="cursor:pointer">📠 批次傳真（一次選一批，一個檔案＝一張單）</label>
+    <input type="file" id="faxBatchInput" accept="image/*,application/pdf" multiple style="display:none">
+  </div>
+  <div id="faxQueue" class="fax-queue" style="display:none"></div>
   <div id="pageStrip" class="page-strip" style="display:none"></div>
   <div id="statusBar" class="status-bar" style="display:none"></div>
   <div class="btn-row" id="actionRow" style="display:none">
@@ -2110,7 +2126,86 @@ function renderPages(){
   strip.innerHTML=pages.map((p,i)=>`<div class="page-thumb">${p.type==='application/pdf'?'<div class="pdfbox">PDF</div>':`<img src="${p.url}">`}<button title="拿掉這頁" onclick="removePage(${i})">×</button><div>第 ${i+1} 頁</div></div>`).join('');
 }
 
+// ── 批次傳真：一次選一批檔案，一個檔案＝一張單，一張張辨識、確認、存檔 ──
+// 傳真機把收到的傳真存成檔案（每張傳真一個 PDF），選好整批丟進來，存完一張自動換下一張。
+// 你在確認這一張時，下一張已經先送去辨識了，所以換張幾乎不用等。
+let faxQ=[], faxCur=-1, analyzing=false;   // faxQ: [{name,page,st,pre}]  st: wait待辨識 busy辨識中 ready待確認 saved已存 fail失敗 skip不處理
+const FAX_MAX=40;
+const FQ_ICON={wait:'⏳',busy:'🔍',ready:'📝',saved:'✅',fail:'⚠️',skip:'⏭'};
+$('faxBatchInput').addEventListener('change',e=>{ const fs=[...e.target.files]; e.target.value=''; if(fs.length) startFaxBatch(fs); });
+async function startFaxBatch(files){
+  if(analyzing){ showStatus('error','正在辨識中，請等這張辨識完再選下一批'); return; }
+  if(faxQ.some(q=>q.st==='ready'||q.st==='busy') && !confirm('上一批還有傳真沒存，要放掉換成新的這批嗎？')) return;
+  files=files.sort((a,b)=>a.name.localeCompare(b.name));
+  let over=false; if(files.length>FAX_MAX){ files=files.slice(0,FAX_MAX); over=true; }
+  showStatus('loading',`讀取 ${files.length} 個檔案中...`);
+  const q=[];
+  for(const f of files){ const p=await readPage(f); if(p) q.push({name:f.name, page:p, st:'wait', pre:null}); }
+  faxQ=q; faxCur=-1; renderFaxQ();
+  if(!faxQ.length){ showStatus('error','檔案讀不出來，請再選一次'); return; }
+  if(over) showStatus('error',`一批最多 ${FAX_MAX} 張，多的沒放進去`);
+  await openFax(0);
+}
+function setPages(arr, keepUndo){
+  if(!keepUndo){ lastSave=null; $('undoBtn').style.display='none'; }
+  resetSched(); editingOrderId=null;
+  recognizedItems=[]; recognizedIndex=0;
+  $('multiNav').classList.remove('show'); saveBtnState();
+  pages=arr.slice(); renderPages();
+  actionRow.style.display=pages.length?'flex':'none';
+  resultCard.classList.remove('show'); saveRow.style.display='none'; hideStatus(); $('checkPanel').style.display='none';
+}
+async function openFax(i, keepUndo){
+  const q=faxQ[i]; if(!q) return;
+  if(analyzing){ showStatus('error','正在辨識中，請等這張辨識完再切換'); return; }
+  if(i===faxCur && recognizedItems.length && q.st!=='fail') return;   // 已經在看這張了
+  faxCur=i;
+  setPages([q.page], keepUndo===true);
+  renderFaxQ();
+  if(q.st!=='saved') await analyze();
+}
+function faxPrefetch(i){
+  const q=faxQ[i]; if(!q || q.st!=='wait' || q.pre) return;
+  const files=[{fileBase64:q.page.b64, mediaType:q.page.type==='application/pdf'?'application/pdf':(q.page.type||'image/jpeg')}];
+  q.pre=gasPost({action:'analyzeOrder', files}).catch(e=>({success:false,error:e.message}));
+}
+function faxNextIdx(from){ return faxQ.findIndex((x,i)=>i>from && x.st!=='saved' && x.st!=='skip'); }
+// 這張的品項都存好（或標「不要」）→ 記成完成，隔一下自動換下一張
+function faxAfterSave(){
+  const q=faxQ[faxCur]; if(faxCur<0 || !q || !pages.includes(q.page)) return;
+  if(!recognizedItems.length || recognizedItems.some(x=>!x._saved && !x._skip)) return;
+  q.st=recognizedItems.some(x=>x._saved) ? 'saved' : 'skip'; renderFaxQ();
+  const my=faxCur, nxt=faxNextIdx(my);
+  if(nxt<0){ showStatus('success',`✓ 這一批 ${faxQ.length} 張傳真都處理完了`); return; }
+  setTimeout(()=>{
+    if(faxCur!==my || analyzing) return;
+    if(recognizedItems.some(x=>!x._saved && !x._skip)) return;   // 這 1.5 秒內又改回「要」了 → 不跳
+    openFax(nxt, true);
+  }, 1500);
+}
+function faxSkip(){
+  const q=faxQ[faxCur]; if(!q) return;
+  if(analyzing){ showStatus('error','正在辨識中，請稍等'); return; }
+  if(q.st!=='saved') q.st='skip';
+  renderFaxQ();
+  const nxt=faxNextIdx(faxCur);
+  if(nxt>=0) openFax(nxt); else showStatus('success','✓ 這一批傳真都處理完了');
+}
+function endFax(){
+  if(faxQ.some(q=>q.st==='wait'||q.st==='ready'||q.st==='fail') && !confirm('還有傳真沒處理完，確定要結束批次嗎？\n（已經存好的不會受影響）')) return;
+  faxQ=[]; faxCur=-1; renderFaxQ();
+}
+function renderFaxQ(){
+  const box=$('faxQueue');
+  if(!faxQ.length){ box.style.display='none'; box.innerHTML=''; return; }
+  const done=faxQ.filter(q=>q.st==='saved'||q.st==='skip').length;
+  box.style.display='';
+  box.innerHTML=`<div class="fq-head"><span>📠 批次傳真　已處理 ${done}/${faxQ.length} 張</span><span><button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="faxSkip()">⏭ 這張不處理</button><button class="btn btn-secondary" style="padding:3px 10px;font-size:11px" onclick="endFax()">✕ 結束批次</button></span></div>`+
+    `<div class="fq-chips">`+faxQ.map((q,i)=>`<button class="fax-chip ${i===faxCur?'cur':''} ${q.st==='saved'?'saved':''} ${q.st==='fail'?'fail':''} ${q.st==='skip'?'skip':''}" onclick="openFax(${i})">${FQ_ICON[q.st]||''} ${i+1}. ${esc(String(q.name).replace(/\.[^.]+$/,'').slice(-12))}</button>`).join('')+`</div>`;
+}
+
 $('resetBtn').addEventListener('click',()=>{
+  faxQ=[]; faxCur=-1; renderFaxQ();
   pages=[]; fileInput.value=''; editingOrderId=null;
   recognizedItems=[]; recognizedIndex=0;
   $('multiNav').classList.remove('show');
@@ -2125,11 +2220,18 @@ $('resetBtn').addEventListener('click',()=>{
 analyzeBtn.addEventListener('click', analyze);
 async function analyze(){
   if(!pages.length) return;
-  analyzeBtn.disabled=true;
-  showStatus('loading', pages.length>1 ? `正在辨識訂單內容（共 ${pages.length} 頁一起看）...` : '正在辨識訂單內容...');
+  analyzeBtn.disabled=true; analyzing=true;
+  // 批次傳真：目前這批頁面是不是佇列裡的某一張（手動另外上傳的不算）
+  const fq=(faxCur>=0 && faxQ[faxCur] && pages.includes(faxQ[faxCur].page)) ? faxQ[faxCur] : null;
+  if(fq){ fq.st='busy'; renderFaxQ(); }
+  showStatus('loading', fq ? `正在辨識第 ${faxCur+1}/${faxQ.length} 張傳真...` : (pages.length>1 ? `正在辨識訂單內容（共 ${pages.length} 頁一起看）...` : '正在辨識訂單內容...'));
   try {
     const files=pages.map(p=>({fileBase64:p.b64, mediaType:p.type==='application/pdf'?'application/pdf':(p.type||'image/jpeg')}));
-    const [r]=await Promise.all([gasPost({action:'analyzeOrder', files}), customers.length?null:loadCustomers()]);
+    // 前一張在確認時，下一張已經先送去辨識了：頁面沒變就直接拿現成的
+    const usePre=!!(fq && fq.pre && pages.length===1 && pages[0]===fq.page);
+    const call=usePre ? fq.pre : gasPost({action:'analyzeOrder', files});
+    if(fq) fq.pre=null;
+    const [r]=await Promise.all([call, customers.length?null:loadCustomers()]);
     if(!r.success) throw new Error(r.error||'辨識失敗');
     recognizedItems=Array.isArray(r.data)?r.data:[r.data];
     recognizedItems.forEach(it=>{ it._ai=String(it.product||'').trim(); it._aiMat=String(it.outer_material||'').trim(); });
@@ -2149,8 +2251,9 @@ async function analyze(){
     showRecognizedItem(0);
     showStatus('success', recognizedItems.length>1 ? `✓ 辨識完成！共偵測到 ${recognizedItems.length} 筆品項，請逐筆確認後儲存。` : '✓ 辨識完成！請確認資料後儲存。');
     resultCard.classList.add('show'); saveRow.style.display='flex';
-  } catch(e){ showStatus('error','辨識失敗：'+e.message); }
-  analyzeBtn.disabled=false;
+    if(fq){ fq.st='ready'; renderFaxQ(); faxPrefetch(faxQ.indexOf(fq)+1); }
+  } catch(e){ showStatus('error','辨識失敗：'+e.message); if(fq){ fq.st='fail'; renderFaxQ(); } }
+  analyzeBtn.disabled=false; analyzing=false;
 }
 
 // 把頁面照片縮成麥頭照片大小（跟手動拍的一樣 1600px）
@@ -2244,6 +2347,7 @@ function skipItem(){
   const it=recognizedItems[recognizedIndex]; if(!it || it._saved) return;
   it._skip=!it._skip; renderChips();
   showStatus('success', it._skip ? `第 ${recognizedIndex+1} 筆標成「不要」，全部一起存時會跳過（再按一次可取消）` : `第 ${recognizedIndex+1} 筆恢復`);
+  if(it._skip) faxAfterSave();   // 批次傳真：最後一筆也標成不要 → 這張算處理完
 }
 
 // 這筆是外箱、內盒、斬盒、隔板：只顯示該類型的欄位
@@ -2657,7 +2761,8 @@ $('saveBtn').addEventListener('click', async()=>{
     const logging = isEdit ? null : sendCheckLog(d, d._item, fix);
     if(!isEdit && d._item) lastSave.items.push(d._item);
     markRecent(d.customer); if(!isEdit) markProductsUsed(d._pm); rememberPrint(d._item, d._pm);
-    if(!isEdit){ try{ const n=await uploadPending(d); if(n) showStatus('loading','麥頭照片已上傳…'); }catch(pe){ alert('訂單已存好，但麥頭照片上傳失敗：'+pe.message+'\n\n照片還留在這一筆，修好後按「重試上傳」就好，不用重拍。'); setTimeout(renderMk,50); } }
+    let photoFail=false;
+    if(!isEdit){ try{ const n=await uploadPending(d); if(n) showStatus('loading','麥頭照片已上傳…'); }catch(pe){ photoFail=true; alert('訂單已存好，但麥頭照片上傳失敗：'+pe.message+'\n\n照片還留在這一筆，修好後按「重試上傳」就好，不用重拍。'); setTimeout(renderMk,50); } }
     if (isEdit) {
       showStatus('success','✓ 訂單已更新！');
       editingOrderId=null;
@@ -2680,6 +2785,7 @@ $('saveBtn').addEventListener('click', async()=>{
     }
     renderCheck();
     if (logging) logging.then(warnLogFail);
+    if(!photoFail) faxAfterSave();   // 批次傳真：這張都存好了 → 自動換下一張（照片沒傳成功時先停住，讓你按「重試上傳」）
   }catch(e){ showStatus('error','儲存失敗：'+e.message); saveBtnState(); bigToast(false,'沒有存成功',plain(e.message)); }
 });
 
@@ -2720,6 +2826,7 @@ async function saveAll(){
     showStatus(photoFails.length?'warning':'success', `✓ ${done} 筆都存好了${getSchedChoice().date?'，也排好程了':''}${photoFails.length?`。但有 ${photoFails.length} 張麥頭照片沒上傳成功（${photoFails.join('；')}），可以到「📷 出貨麥頭」補拍`:''}`);
     saveBtnState('done'); showUndo();
     bigToast(true, `${done} 筆都存好了`, photoFails.length ? `但有 ${photoFails.length} 張照片沒傳上去` : '');
+    if(!photoFails.length) faxAfterSave();   // 批次傳真：有照片沒傳成功時先停在這張，讓你看到提醒
   }catch(e){
     showRecognizedItem(todo[done]||recognizedIndex);
     showStatus('error', `存到第 ${done+1} 筆時失敗：${e.message}。已存好的 ${done} 筆不會重複存，再按一次「一起存」即可。`);
