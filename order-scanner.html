@@ -1149,7 +1149,15 @@ const dieRaw = (it, v) => { const s = it && it._sys && it._sys.outer_material; v
 function dieEff({it, P, cust, product, size, raw}) {
   const type = (it ? it._dieName : editDie.name) || '斬盒';
   const auto = dieAuto({cust, names: dieNames(it, P, product), size, type});
-  const manual = dieRaw(it, raw);
+  let manual = dieRaw(it, raw);
+  // 辨識出來的用紙（手寫字常讀錯）跟本子不一樣、老闆又沒改過 → 一律用本子，舊值只提醒
+  if (manual && it && it._aiMat !== undefined && manual === it._aiMat && !editingOrderId && auto.row && (auto.src === 'book' || auto.src === 'pending')) {
+    const a0 = paperSize(manual), b0 = paperSize(auto.row.用紙);
+    if (!a0 || !b0 || a0.A !== b0.A || a0.B !== b0.B || perSheet(manual) !== (parseInt(auto.row.一張幾個, 10) || null)) {
+      auto.notes = [`⚠ 訂單上讀到用紙「${manual}」，跟本子「${auto.text}」不一樣，已照本子算（手寫字可能讀錯）。要用訂單的，請在用紙欄自己改一下再打字`, ...auto.notes];
+      manual = '';
+    }
+  }
   if (!manual) return {...auto, auto, manual:false};
   const a = paperSize(manual), b = auto.row && paperSize(auto.row.用紙);
   const same = !!(a && b && a.A === b.A && a.B === b.B);
@@ -1463,6 +1471,7 @@ function renderDie() {
   const f = $('f_outer_material');
   if (boxType === 'die') {
     if (f.value && !dieRaw(it, f.value)) { f.value = ''; if (it) { it.outer_material = ''; delete it._sys.outer_material; } }
+    else if (f.value && !dieNow().manual) { f.value = ''; if (it) it.outer_material = ''; }   // 辨識讀的用紙跟本子不同 → 欄位清空改用本子（提醒留在下方）
     const e = dieNow(); f.placeholder = !e.manual && e.text ? '系統帶：' + e.text : (f.dataset.ph || '');
   } else f.placeholder = f.dataset.ph || '';
 }
@@ -2123,7 +2132,7 @@ async function analyze(){
     const [r]=await Promise.all([gasPost({action:'analyzeOrder', files}), customers.length?null:loadCustomers()]);
     if(!r.success) throw new Error(r.error||'辨識失敗');
     recognizedItems=Array.isArray(r.data)?r.data:[r.data];
-    recognizedItems.forEach(it=>{ it._ai=String(it.product||'').trim(); });
+    recognizedItems.forEach(it=>{ it._ai=String(it.product||'').trim(); it._aiMat=String(it.outer_material||'').trim(); });
     batchCustId='';
     // 同一張單：客戶、單號、訂貨日、交貨日 只寫在第一筆時，後面幾筆照抄
     ['customer','order_no','order_date','delivery_date'].forEach(k=>{ const v=(recognizedItems.find(x=>String(x[k]||'').trim())||{})[k]; if(v) recognizedItems.forEach(x=>{ if(!String(x[k]||'').trim()) x[k]=v; }); });
