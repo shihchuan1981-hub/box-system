@@ -2269,6 +2269,7 @@ async function analyze(){
     recognizedItems = recognizedItems.flatMap(it => guessType(it)!=='both' ? [it] : [
       {...it, _type:'outer', product:(it.product||'')+' 外箱', inner_size:'', inner_qty:'', inner_material:'', inner_sheets:'', inner_mark:''},
       {...it, _type:'inner', product:(it.product||'')+' 內盒', outer_size:'', outer_qty:'', outer_material:'', outer_sheets:'', front_mark:'', side_mark:''}]);
+    recognizedItems = recognizedItems.flatMap(splitLidBase);
     recognizedItems = recognizedItems.map(applyDieHint);
     recognizedItems.forEach(it=>{ it._orig=snapOrig(it); });
     loadPastOrders();   // 查重複、比麥頭用
@@ -2397,6 +2398,23 @@ function applyDieHint(d){
   }
   d._type='die'; d._dieName=name;
   return d;
+}
+// 上下蓋：單上同時寫蓋、底兩個尺寸（例如「蓋299*148*57，底295*144*57」）→ 拆成蓋、底兩筆內盒，數量相同
+function splitLidBase(d, i, all){
+  const text=[d.product,d.notes,d.inner_mark,d.front_mark].join(' ');
+  const N='(\\d+(?:\\.\\d+)?)', SZ=N+'\\s*[*xX×＊]\\s*'+N+'\\s*[*xX×＊]\\s*'+N;
+  const get=k=>{ const m=text.match(new RegExp(k+'\\s*[:：]?\\s*'+SZ)); return m?m.slice(1,4):null; };
+  const lid=get('蓋'), base=get('(?<!到)底');
+  if(!lid||!base||lid.join()===base.join()) return [d];
+  const side=(d.inner_size||d.inner_qty)?'inner':'outer';
+  // AI 已經自己拆成兩筆（這筆的尺寸就是底）→ 不再拆
+  if(sizeKey(d[side+'_size'])===base.join('x') || /[(（]底[)）]/.test(d.product||'')) return [d];
+  if((all||[]).some(x=>x!==d && (sizeKey(x.inner_size)===base.join('x') || sizeKey(x.outer_size)===base.join('x')))) return [d];
+  const make=(sz,part)=>({...d, _type:'inner', _lidHint:true, _lidChecked:true, product:sz.join('*')+'('+part+')',
+    inner_size:sz.join('×'), inner_qty:d[side+'_qty']||'', inner_material:'', inner_sheets:'', inner_mark:d.inner_mark||d.front_mark||'',
+    outer_size:'', outer_qty:'', outer_material:'', outer_sheets:'', front_mark:'', side_mark:''});
+  const a=make(lid,'蓋'), b=make(base,'底'); a._ai=a.product; b._ai=b.product; a._aiMat=b._aiMat='';
+  return [a,b];
 }
 function guessType(d){
   const nm=String(d.product||'');
