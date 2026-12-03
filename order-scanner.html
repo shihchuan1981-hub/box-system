@@ -805,6 +805,7 @@ async function refreshProducts() {
 function matchItem(it, list) {
   if (!it) return;
   if (!it._pm || it._pm.custId !== currentCustomer.id) it._pm = Object.assign(newPM(), {custId: currentCustomer.id});
+  moveToDie(it, list);
   moveLidToInner(it, list);
   if (it._lidHint) it._pm.lid = true;   // 還沒對到產品時，用紙也照上下蓋算
   slotsOf(it).forEach(slot => {
@@ -856,6 +857,31 @@ function applyProduct(slot, p, manual) { applyTo(curOrTemp(), slot, p, manual); 
 function unmatchProduct(slot) { const st = pm[slot]; st.prod = null; st.picked = true; st.cands = []; st.open = true; renderPM(); }
 // 一般上下蓋是內盒，特製的才是外箱 → 上下蓋、AB式（可洲的白色內盒就是 AB式）兩邊都能點（點了不會把類型換掉）；用紙都照產品算
 const kindFits = (p, slot) => !p.箱型 || p.箱型 === '上下蓋' || p.箱型 === 'AB式' || (slot === 'outer') === OUTER_KINDS.includes(p.箱型);
+// 斬盒一般是內盒用的三層紙：讀成外箱／內盒、但最像的產品箱型是斬式 → 整筆改成斬盒（層數預設三層）。單上寫「外箱」的不改。只做一次
+function moveToDie(it, list) {
+  const t = typeOf(it);
+  if (it._dieChecked || (t !== 'outer' && t !== 'inner') || ['outer','inner'].some(s => it._pm[s].prod || it._pm[s].picked)) return;
+  const name = it._ai || tget(it, 'f_product').trim(), size = tget(it, `f_${t}_size`).trim();
+  if (!name && !size) return;
+  it._dieChecked = true;
+  if (/外箱/.test(name + ' ' + (it === curItem() ? $('f_notes').value : (it.notes || '')))) return;
+  const top = list.map(p => ({p, s: prodScore(p, name, size, 'outer')})).sort((a, b) => b.s - a.s || byRecent(a.p, b.p))[0];
+  if (!(top && top.s >= 60 && top.p.箱型 === '斬式')) return;
+  if (t === 'inner') {
+    [['f_inner_qty','f_outer_qty'], ['f_inner_size','f_outer_size'], ['f_inner_material','f_outer_material'], ['f_inner_mark','f_front_mark']].forEach(([a, b]) => {
+      const cur = it === curItem(), ka = a.slice(2), kb = b.slice(2);
+      const v = String((cur ? $(a).value : it[ka]) || ''), old = String((cur ? $(b).value : it[kb]) || '');
+      if (v && !old.trim()) { it[kb] = v; if (cur) $(b).value = v; }
+      it[ka] = ''; if (cur) $(a).value = '';
+    });
+    const o = it._orig;
+    if (o) { ['qty','size','material'].forEach(k => { o['outer_' + k] = o['inner_' + k]; o['inner_' + k] = ''; }); o.front_mark = o.inner_mark; o.inner_mark = ''; }
+    if (it.print_inner) { it.print_outer = it.print_inner; delete it.print_inner; }
+    if (it._page && it._page.inner) { it._page.outer = it._page.inner; delete it._page.inner; }
+  }
+  it._type = 'die'; it._dieName = '斬盒';
+  if (it === curItem()) setBoxType('die');
+}
 // 讀成外箱的上下蓋（單上寫「上下蓋」，或最像的產品箱型是上下蓋）→ 整筆搬到內盒。品名、備註有寫「外箱」的不搬。只做一次，老闆之後改類型不會被改回來
 function moveLidToInner(it, list) {
   const t = typeOf(it);
@@ -887,7 +913,8 @@ function pickProduct(slot, id) {
   const p = (prodCache[currentCustomer && currentCustomer.id] || []).find(x => x.產品ID === id);
   if (!p) return;
   // 點到的產品箱型跟這筆不同（例如這筆是外箱、產品是內箱）→ 這筆自動改類型，數量、尺寸跟著搬
-  if (!kindFits(p, slot)) {
+  if (!kindFits(p, slot) || (slot === 'outer' && boxType === 'outer' && p.箱型 === '斬式')) {
+    if (slot === 'outer' && p.箱型 === '斬式') { setDieName('斬盒'); setBoxType('die', true); pm.outer.picked = true; applyProduct('outer', p, true); return; }
     const t = slot === 'outer' ? (p.箱型 === '隔板' ? 'divider' : 'inner') : (['斬式','套板'].includes(p.箱型) ? 'die' : 'outer');
     if (t === 'die') setDieName(p.箱型 === '套板' ? '套板' : '斬盒');
     const to = slot === 'outer' ? 'inner' : 'outer';
@@ -2839,7 +2866,12 @@ async function saveAll(){
 // ── 日期補年份：「9/29」→「2026/9/29」；交貨月份比訂貨小就算隔年 ──
 function normDate(v, ref){
   v=(v||'').toString().trim(); if(!v) return '';
-  if(/^\d{4}[\/.-]/.test(v)) return v.replace(/[.-]/g,'/');
+  if(/^\d{4}[\/.-]/.test(v)){
+    const s=v.replace(/[.-]/g,'/'), a=s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/), b=String(ref||'').match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+    // 交貨日比訂貨日早、年份相同、月份差半年以上 → 跨年單（民國年換算常少一年）
+    if(a && b && a[1]===b[1] && +b[2]-+a[2]>=6) return `${+a[1]+1}/${a[2]}/${a[3]}`;
+    return s;
+  }
   const m=v.match(/^(\d{1,2})[\/.-](\d{1,2})$/); if(!m) return v;
   let y=new Date().getFullYear();
   const r=(ref||'').match(/^(\d{4})\/(\d{1,2})\//);
