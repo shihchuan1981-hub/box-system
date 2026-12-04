@@ -1,0 +1,64 @@
+<!DOCTYPE html><html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>裁切派工單</title>
+<style>
+body{font-family:"Noto Sans TC","Microsoft JhengHei",sans-serif;margin:16px;color:#111}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:18px 0 6px}
+.bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:8px 0}
+input,select,button{font:inherit;padding:6px 10px}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{border:1px solid #555;padding:7px 8px;text-align:left}
+th{background:#eee}.m{font-size:18px;font-weight:700}.n{text-align:right;font-weight:700}.box{width:46px}
+.none select{background:#fde2e0}.err{color:#c0392b}.sign{margin-top:24px}
+.po{display:none}
+@media print{@page{size:A4 landscape;margin:10mm}.bar,.tip,#msg,select{display:none}.po{display:inline}tr{break-inside:avoid}body{margin:0}}
+</style></head><body>
+<h1>裁切派工單　<span id="title"></span></h1><div id="meta"></div>
+<div class="bar"><a href="schedule.html">← 回排程看板</a><label>排程日期 <input type="date" id="day"></label><label><input type="checkbox" id="carry" checked> 帶出前幾天沒做完的（只在印今天時）</label><button onclick="window.print()">列印</button></div>
+<div class="tip">每一列右邊選「庫存紙」或「訂紙」，清單會自動分組。選擇只記在這台電腦。</div>
+<div id="msg"></div><div id="out"></div>
+<div class="sign">作業員：＿＿＿＿＿＿　　異常備註：＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿</div>
+<script>
+const GAS_URL='https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKhxg9OuTCphL66klI1sJBeSqczxUuKhCZZKMdzzXN_AqJ3/exec';
+const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}}, put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let orders=[],pick={};
+try{pick=JSON.parse(get('cutSource')||'{}')}catch(e){}
+const now=new Date();now.setMinutes(now.getMinutes()-now.getTimezoneOffset());const TODAY=now.toISOString().slice(0,10);
+async function api(q,retry){
+  let key=get('boxSystemKey'); if(!key){key=(prompt('請輸入工廠系統密碼')||'').trim(); if(!key)throw new Error('沒有輸入密碼'); put('boxSystemKey',key)}
+  const d=await (await fetch(GAS_URL+'?'+q+'&key='+encodeURIComponent(key))).json();
+  if(d.auth&&!retry){put('boxSystemKey','');return api(q,true)}
+  if(!d.success)throw new Error(d.error||'讀取失敗'); return d.data;
+}
+async function load(){
+  const day=$('day').value; $('msg').textContent='載入中…';
+  try{
+    let list=await api('action=getBoard&date='+day);
+    if(day===TODAY&&$('carry').checked){const old=await api('action=getBoard');const seen=new Set(list.map(o=>o.no));list=list.concat(old.filter(o=>o.sched<day&&!seen.has(o.no)))}
+    orders=list.filter(o=>(o.route.includes(0)||(o.die&&o.source==='訂紙'&&o.route[0]===1))&&o.prog[0]!=='done'&&o.prog[4]!=='done');
+    $('msg').textContent='';
+  }catch(e){orders=[];$('msg').innerHTML='<p class="err">連不到試算表：'+esc(e.message)+'</p>'}
+  draw();
+}
+// 只有用紙欄寫了「×N張」或「÷N」才照算，其他一個用一張
+function sheets(o){const q=parseFloat(String(o.qty).replace(/,/g,''));if(!(q>0))return '';const m=String(o.material);let a;
+  if(a=m.match(/÷\s*(\d+)/))return Math.ceil(q/+a[1]);
+  if(a=m.match(/[×xX*]\s*(\d+)\s*張/))return q*+a[1];
+  if(a=m.match(/(\d+)\s*組\s*1\s*張/))return Math.ceil(q/+a[1]);
+  return q}
+const NAMES=['裁切','印刷','開槽','釘箱','出貨','外加工'];
+const next=o=>NAMES[o.route[o.route.indexOf(0)+1]];
+const srcOf=o=>o.die?o.source:(pick[o.no]||'');
+function setSrc(no,v){pick[no]=v;put('cutSource',JSON.stringify(pick));draw()}
+function draw(){
+  $('title').textContent=$('day').value;
+  $('meta').textContent='共 '+orders.length+' 項　列印／更新時間 '+new Date().toLocaleString('zh-TW');
+  const groups=[['','⚠ 還沒決定用哪種紙'],['庫存裁切','A. 庫存紙（現在就可以裁）'],['訂紙','B. 訂紙（到廠先確認，再送印刷或開槽）']];
+  $('out').innerHTML=groups.map(([g,name])=>{
+    const l=orders.filter(o=>srcOf(o)===g).sort((a,b)=>(b.rush-a.rush)||String(a.dueKey||'9').localeCompare(String(b.dueKey||'9')));
+    if(!l.length)return '';
+    return '<h2>'+name+'（'+l.length+' 項）</h2><table><thead><tr><th>客戶</th><th>品項</th><th>數量</th><th>楞別</th><th>用紙（台分）</th><th>用紙張數</th><th>印刷</th><th>交期</th>'+(g==='訂紙'?'<th>紙到</th><th>尺寸對</th><th>實收張數</th>':'')+'<th>下一站</th><th>備紙</th><th class="box">'+(g==='訂紙'?'確認人':'完成')+'</th></tr></thead><tbody>'+l.map(o=>{
+      const sel=o.die?'':'<select onchange="setSrc(\''+esc(o.no)+'\',this.value)">'+[['','請選'],['庫存裁切','庫存紙'],['訂紙','訂紙']].map(x=>'<option value="'+x[0]+'"'+(x[0]===g?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>';
+      return '<tr class="'+(g?'':'none')+'"><td><b>'+esc(o.cust)+'</b>'+(o.rush?' 【急】':'')+(o.sched<$('day').value?'<br>前日未完':'')+'</td><td>'+esc(o.prod)+'<br><small>'+esc(o.type)+' '+esc(o.size)+'</small></td><td class="n">'+esc(o.qty)+'</td><td>'+esc(o.flute||o.layer+'層')+'</td><td class="m">'+esc(o.material)+'</td><td class="n">'+sheets(o)+'</td><td>'+(o.print?'要印':'不印')+'</td><td>'+esc(o.due)+'</td>'+(g==='訂紙'?'<td>□</td><td>□</td><td></td>':'')+'<td><b>'+next(o)+'</b></td><td>'+(sel||esc(g))+'<span class="po">'+(sel?(g==='訂紙'?'訂紙':g?'庫存紙':'未定'):'')+'</span></td><td></td></tr>'}).join('')+'</tbody></table>'
+  }).join('')||'<p>這一天沒有要裁切的單。</p>';
+}
+$('day').value=TODAY;$('day').onchange=load;$('carry').onchange=load;load();
+</script></body></html>
