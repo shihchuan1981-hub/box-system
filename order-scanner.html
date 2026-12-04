@@ -1392,11 +1392,18 @@ function renderResults(slot) {
   $('pmr_' + slot).innerHTML = pm[slot].q ? (res.length ? candButtons(slot, res) : '<div class="pm-info">找不到</div>') : '';
 }
 
+// 豐錥的「尺寸」行（例如 34.5X4X4.5X25入X10）：最後的「X10」是這次訂的數量，每次不一樣；
+// 新產品的品名留「尺寸＋幾入」（34.5*4*4.5*25），下次訂不同數量也對得到
+const trimPackName = nm => {
+  if (!/豐錥/.test(currentCustomer ? currentCustomer.name : '')) return nm;
+  const m = String(nm || '').match(/^(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)\s*[xX*×]\s*(\d+(?:\.\d+)?)\s*(?:入|只|個|pcs)/i);
+  return m ? `${m[1]}*${m[2]}*${m[3]}*${m[4]}` : nm;
+};
 const npLayer = slot => slot === 'outer' && boxType === 'die' ? +dieOf(curItem()).layer : defLayer(slot);
 function newProductForm(slot) {
   const kinds = ['外箱','內箱','AB式','上下蓋','斬式','套板','隔板','其他'];
   const it = curItem();
-  const nm = (it && it._ai) || $('f_product').value.trim();
+  const nm = trimPackName((it && it._ai) || $('f_product').value.trim());
   return `<div class="pm-new">🆕 新產品：
     <input id="np_name_${slot}" value="${esc(nm)}" placeholder="品名">
     <select id="np_kind_${slot}" onchange="$('np_layer_${slot}').value=['內箱','斬式','套板','隔板'].includes(this.value)?'3':'5'">${kinds.map(k => `<option${k === (slot === 'inner' && pm.lid ? '上下蓋' : defKind(slot)) ? ' selected' : ''}>${k}</option>`).join('')}</select>
@@ -1416,7 +1423,7 @@ async function saveNewProduct(slot, btn) {
   const it = curItem();
   const p = {
     '客戶ID': currentCustomer.id, '客戶名稱': currentCustomer.name, '品名': name,
-    '其他寫法': it && it._ai && nameKey(it._ai) !== nameKey(name) ? it._ai : '',
+    '其他寫法': it && it._ai && nameKey(it._ai) !== nameKey(name) && !nameKey(it._ai).startsWith(nameKey(name)) ? it._ai : '',
     '箱型': kind, '尺寸': pSize, '用紙': mat, '層數': String(layer),
     '紙色': /W$/i.test(name) ? '白' : '',
     '正嘜': slot === 'outer' ? $('f_front_mark').value : $('f_inner_mark').value,
