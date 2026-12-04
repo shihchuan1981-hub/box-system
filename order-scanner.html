@@ -1244,7 +1244,15 @@ function diePaperHTML() {
   h += notes.map(n => `<div><small>${esc(n)}</small></div>`).join('');
   if (tagged || (!e.manual && (e.src === 'guess' || e.src === 'pending')))
     h += `<button type="button" class="pm-cand" style="margin-top:6px" onclick="confirmDiePaper()">✓ 看過了，尺寸沒問題</button>`;
+  if (r && /直接裁切/.test(r.備註 || '') && paperSize(r.用紙))
+    h += `<div class="tip" style="margin-top:6px">✂ 本子寫這個${esc(r.類型)}是<b>直接裁成 ${paperSize(r.用紙).A}×${paperSize(r.用紙).B}</b>，不用外加工。<button type="button" class="pm-cand" style="margin-top:6px" onclick="dieDirectCut()">改成「直接裁切」（裁切→出貨，不經外加工）</button></div>`;
   return h + '</div>';
+}
+// 直接裁切的套板：改成隔板（平板紙板，裁切站裁好就出貨），用紙、數量搬過去
+function dieDirectCut() {
+  const r = dieNow().row, ps = r && paperSize(r.用紙); if (!ps) return;
+  $('f_outer_material').value = `${ps.A}×${ps.B}`;
+  setBoxType('divider', true);
 }
 function confirmDiePaper() {
   const clean = dieNow().text.replace(GUESS_TAG, '').replace(PEND_TAG, '').trim(); if (!clean) return;
