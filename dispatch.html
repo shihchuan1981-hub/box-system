@@ -9,7 +9,7 @@ th{background:#eee}.m{font-size:18px;font-weight:700}.n{text-align:right;font-we
 .none select{background:#fde2e0}.err{color:#c0392b}.sign{margin-top:24px}
 section{margin-bottom:36px}section+section{break-before:page}
 .po{display:none}
-@media print{@page{size:A4 landscape;margin:10mm}.bar,.tip,#msg,#meta,#out select,body>a{display:none}section{margin:0}.po{display:inline}tr{break-inside:avoid}body{margin:0}}
+@media print{@page{size:A4 portrait;margin:8mm}.bar,.tip,#msg,#meta,#out select,body>a{display:none}section{margin:0}.po{display:inline}tr{break-inside:avoid}body{margin:0}h1{font-size:19px}h2{font-size:14px;margin:10px 0 4px}table{font-size:12px;width:99.5%}th,td{padding:6px 3px;overflow-wrap:anywhere}th{white-space:nowrap;overflow-wrap:normal}.m{font-size:15px}.n{font-size:13px}.box{width:34px}.src{display:none}small{font-size:11px}}
 </style></head><body>
 <div id="meta"></div>
 <div class="bar"><a href="schedule.html">← 回排程看板</a><label>排程日期 <input type="date" id="day"></label><label><input type="checkbox" id="carry" checked> 帶出前幾天沒做完的（只在印今天時）</label><label>裁切機 <select id="ly" onchange="draw()"><option value="">3層＋5層（分頁印）</option><option value="3">只印 3層</option><option value="5">只印 5層</option></select></label><button onclick="window.print()">列印</button></div>
@@ -55,9 +55,9 @@ function draw(){
   const table=list=>groups.map(([g,name])=>{
     const l=list.filter(o=>srcOf(o)===g).sort((a,b)=>(b.rush-a.rush)||String(a.dueKey||'9').localeCompare(String(b.dueKey||'9')));
     if(!l.length)return '';
-    return '<h2>'+name+'（'+l.length+' 項）</h2><table><thead><tr><th>客戶</th><th>品項</th><th>數量</th><th>楞別</th><th>用紙（台分）</th><th>用紙張數</th><th>印刷</th><th>交期</th>'+(g==='訂紙'?'<th>紙到</th><th>尺寸對</th><th>實收張數</th>':'')+'<th>下一站</th><th>備紙</th><th class="box">'+(g==='訂紙'?'確認人':'完成')+'</th></tr></thead><tbody>'+l.map(o=>{
+    return '<h2>'+name+'（'+l.length+' 項）</h2><table><thead><tr><th>客戶</th><th>品項</th><th>數量</th><th>楞別</th><th>用紙（台分）</th><th>用紙張數</th><th>印刷</th><th>交期</th>'+(g==='訂紙'?'<th>紙到</th><th>尺寸對</th><th>實收張數</th>':'')+'<th>下一站</th><th class="src">備紙</th><th class="box">'+(g==='訂紙'?'確認人':'完成')+'</th></tr></thead><tbody>'+l.map(o=>{
       const sel=o.die?'':'<select onchange="setSrc(\''+esc(o.no)+'\',this.value)">'+[['','請選'],['庫存裁切','庫存紙'],['訂紙','訂紙']].map(x=>'<option value="'+x[0]+'"'+(x[0]===g?' selected':'')+'>'+x[1]+'</option>').join('')+'</select>';
-      return '<tr class="'+(g?'':'none')+'"><td><b>'+esc(o.cust)+'</b>'+(o.rush?' 【急】':'')+(o.sched<$('day').value?'<br>前日未完':'')+'</td><td>'+esc(o.prod)+'<br><small>'+esc(o.type)+' '+esc(o.size)+'</small></td><td class="n">'+esc(o.qty)+'</td><td>'+esc(o.flute||o.layer+'層')+'</td><td class="m">'+esc(o.material)+'</td><td class="n">'+sheets(o)+'</td><td>'+(o.print?'要印':'不印')+'</td><td>'+esc(o.due)+'</td>'+(g==='訂紙'?'<td>□</td><td>□</td><td></td>':'')+'<td><b>'+next(o)+'</b></td><td>'+(sel||esc(g))+'<span class="po">'+(sel?(g==='訂紙'?'訂紙':g?'庫存紙':'未定'):'')+'</span></td><td></td></tr>'}).join('')+'</tbody></table>'
+      return '<tr class="'+(g?'':'none')+'"><td><b>'+esc(o.cust)+'</b>'+(o.rush?' 【急】':'')+(o.sched<$('day').value?'<br>前日未完':'')+'</td><td>'+esc(o.prod)+'<br><small>'+esc(o.type)+' '+esc(o.size)+'</small></td><td class="n">'+esc(o.qty)+'</td><td>'+esc(o.flute||o.layer+'層')+'</td><td class="m">'+esc(o.material)+'</td><td class="n">'+sheets(o)+'</td><td>'+(o.print?'要印':'不印')+'</td><td>'+esc(o.due)+'</td>'+(g==='訂紙'?'<td>□</td><td>□</td><td></td>':'')+'<td><b>'+next(o)+'</b></td><td class="src">'+(sel||esc(g))+'<span class="po">'+(sel?(g==='訂紙'?'訂紙':g?'庫存紙':'未定'):'')+'</span></td><td></td></tr>'}).join('')+'</tbody></table>'
   }).join('');
   const pages=[...new Set(orders.map(o=>Number(o.layer)))].sort().filter(n=>!$('ly').value||n===Number($('ly').value));
   $('out').innerHTML=pages.map(n=>{const l=orders.filter(o=>Number(o.layer)===n);
