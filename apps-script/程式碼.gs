@@ -903,7 +903,7 @@ function getBoard(date) {
     od.page = String(b[15] || '');   // 這張訂單自己的麥頭頁（雲端硬碟檔案ID）
     // 和上一次訂單的麥頭文字比：只比文字和字母，數字（重量、數量、箱號）每次不一樣所以不比
     if (prev && String(prev.no).replace(/-\d+$/, '') !== od.no.replace(/-\d+$/, '')) {
-      const key = t => String(t || '').toUpperCase().replace(/[^A-Z\u4e00-\u9fff]/g, '');
+      const key = t => String(t || '').replace(/PO\s*#\s*\S+(\s*-+\s*#?\S+)?/gi, '').toUpperCase().replace(/[^A-Z\u4e00-\u9fff]/g, '');
       od.prevFront = prev.front; od.prevSide = prev.side;
       od.markChanged = key(prev.front + prev.side) !== key(od.front + od.side);
     }

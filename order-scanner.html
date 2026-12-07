@@ -2657,7 +2657,8 @@ function priceOf(it) {
 // 用紙比大小和張數：「225×301 ×2張」
 const matSig = m => { const t = String(m || ''), n = t.match(/(\d+)\s*張/); return matKey(t) + '/' + (n ? +n[1] : 1); };
 const validDate = v => { const m = String(v).match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/); if (!m) return 0; const d = new Date(+m[1], m[2] - 1, +m[3]); return d.getMonth() === m[2] - 1 && d.getDate() === +m[3] ? d.getTime() : 0; };
-const markKey = t => String(t || '').toUpperCase().replace(/[^A-Z一-鿿]/g, '');
+// 比麥頭文字前，先拿掉訂單編號（例如名錦正嘜印的 PO#OB1150902008 --#C1，每張單都不同）
+const markKey = t => String(t || '').replace(/PO\s*#\s*\S+(\s*-+\s*#?\S+)?/gi, '').toUpperCase().replace(/[^A-Z一-鿿]/g, '');
 const plainText = t => String(t || '').replace(/\s+/g, '').toUpperCase();
 function curCust() { return currentCustomer ? currentCustomer.name : ''; }
 
