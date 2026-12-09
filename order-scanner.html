@@ -1087,9 +1087,19 @@ function creaseLine(nd) {
     (odd ? `<div class="tip">⚠ 摺邊 ${n(f)} 和箱寬一半（${n(nd.w / 2)}）差很多，請確認尺寸和用紙再報給紙廠</div>` : '');
 }
 
+// 訂紙時：二片接的外箱，如果接起來的總長 600 以下，就跟紙廠訂一張（比訂二張接省料）
+// （庫存紙照舊：長＋寬超過 270 用二片接）
+const ORDER_ONE_MAX = 600;
+function orderOne(nd) {
+  if (!nd || nd.die || !(nd.per > 1) || !(nd.qty > 0)) return null;
+  const add = Number(nd.layer) === 3 ? 8 : 12, full = (nd.B - add) * nd.per + add;
+  return full <= ORDER_ONE_MAX ? {A: nd.A, B: full, pieces: Math.ceil(nd.qty * (1 + STK.loss))} : null;
+}
 // 訂紙建議的畫面
 function paperOrderHTML(nd, pieces, label) {
   if (!pieces) return '';
+  const one = orderOne(nd);
+  if (one) { nd = {...nd, B: one.B, per: 1}; pieces = one.pieces; }
   const tiers = paperTiers(PAPER_VENDORS.huafeng.name, nd.mat);
   const V = PAPER_VENDORS.huafeng, args = {A: nd.A, B: nd.B, qty: pieces, per: 1, tiers};
   // 要不要請紙廠壓線：數量 100 個以上；或訂紙面積滿 100㎡，幾十個也壓；斬盒不壓
@@ -1106,7 +1116,7 @@ function paperOrderHTML(nd, pieces, label) {
     : `<div class="alt">${paperPrice.length ? `紙價表沒有「${esc(nd.mat || '這個材質')}」的單價` : '紙價表還沒填單價'}，目前先比用紙面積（填了就會比總價）</div>`;
   return `<div class="pord"><div class="stk-head">📄 訂紙建議（${esc(r.vendor)}）${label || ''}</div>
     ${nd.white ? '<div style="color:var(--accent);font-weight:700">⚪ 這筆要訂「白色紙」（跟紙廠講清楚）</div>' : ''}
-    <div>紙箱用紙：<b>${nd.A}×${nd.B}${nd.per > 1 ? ` ×${nd.per}張（二片接）` : ''}</b> 台分</div>
+    <div>紙箱用紙：<b>${nd.A}×${nd.B}${nd.per > 1 ? ` ×${nd.per}張（二片接）` : ''}</b> 台分${one ? '<br><small style="color:var(--warning)">訂紙總長 ' + nd.B + '（600 以下）→ 訂一張，不用二片接，比較省料</small>' : ''}</div>
     <div>訂 <b>${b.W} 台分（${b.mm}mm）× ${b.orderM} 米</b>（長 ${Math.round(b.orderM / TAIFEN_M).toLocaleString()} 台分）${b.k > 1 ? `，剖 ${b.k} 條` : ''}・約 ${b.area.toFixed(0)}㎡・做 ${r.pieces} 片、多出 ${b.extra} 片・損耗 ${(Math.max(b.waste, 0) * 100).toFixed(1)}%</div>
     ${money}
     <div>${crease ? `✂ <b>請紙廠直接壓線</b>（${why}）：壓好線的紙板，我們少一道工序` : nd.die ? '斬盒／套板：不用請紙廠壓線' : `數量 ${nd.qty} 個、訂紙面積也不到 ${V.smallArea}㎡，先不請紙廠壓線`}</div>
@@ -1332,7 +1342,7 @@ function renderStock() {
       h += `<div class="stk-head">庫存紙廠內裁成 ${size} → ${first ? '先印刷，再送加工廠' : '送加工廠'}</div>`;
     }
     const list = stockMatch(nd);
-    if (!list.length) { el.innerHTML = h + `<div class="stk-buy">庫存沒有合適的紙（${nd.layer} 層、浪費 15% 以內）→ 要訂紙${nd.qty ? ` ${nd.need} 張` : ''} ${size}</div>` + paperOrderHTML(nd, nd.need); return; }
+    if (!list.length) { el.innerHTML = h + `<div class="stk-buy">庫存沒有合適的紙（${nd.layer} 層、浪費 15% 以內）→ 要訂紙${nd.qty ? ` ${orderOne(nd) ? orderOne(nd).pieces : nd.need} 張` : ''} ${orderOne(nd) ? orderOne(nd).A + '×' + orderOne(nd).B : size}</div>` + paperOrderHTML(nd, nd.need); return; }
     h += list.map(x => {
       const enough = !nd.qty || x.make >= nd.need;
       const st = !nd.qty ? '' : enough ? `<span class="stk-ok">✓ 夠用</span>` : `<span class="stk-short">不夠，還差 ${nd.need - x.make} 片，要訂紙</span>`;
