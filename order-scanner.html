@@ -184,6 +184,7 @@ header .badge{margin-left:auto;background:var(--accent);color:#fff;font-size:11p
 .cam-btn{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:700;padding:10px 16px;border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;border:none}
 .cam-btn input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .cam-btn.busy{opacity:.5;pointer-events:none}
+.cam-btn.alt{background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
 /* 大的儲存鈕，固定在畫面下方 */
 #saveRow{position:sticky;bottom:0;z-index:20;background:var(--bg);padding:10px 0;margin-bottom:0;border-top:1px solid var(--border)}
 #saveBtn{flex:1 1 100%;justify-content:center;font-size:20px;font-weight:700;padding:18px 20px;border-radius:8px;min-height:64px}
@@ -1858,7 +1859,8 @@ function renderShip() {
     else if (it.cands.length) body = `<div class="pm-title ask" style="margin-top:6px">請點正確的產品：</div>${candButtons('x', it.cands).replace(/pickProduct\('x',/g, `pickShip(${i},`)}`;
     else body = `<div class="pm-info">產品資料裡找不到</div><button type="button" class="pm-btn go" style="margin-top:6px" onclick="newShipProduct(${i}, this)">存成新產品</button>`;
     const photos = p ? `<div class="ship-photos">${ph.slice(0, 2).map(x => photoImg(x.id)).join('')}
-        <label class="cam-btn">${it.done ? '再拍一張 ' : '📷 拍麥頭 '}<input type="file" accept="image/*" capture="environment" onchange="uploadShipPhoto(${i}, this)"></label></div>` : '';
+        <label class="cam-btn">${it.done ? '再拍一張 ' : '📷 拍麥頭 '}<input type="file" accept="image/*" capture="environment" onchange="uploadShipPhoto(${i}, this)"></label>
+        <label class="cam-btn alt">🖼 相簿上傳 <input type="file" accept="image/*" onchange="uploadShipPhoto(${i}, this)"></label></div>` : '';
     return `<div class="ship-row ${it.done ? 'done' : p ? 'ok' : it.cands.length ? 'ask' : ''}"><div class="ship-main">${head}${body}</div>${photos}</div>`;
   }).join('');
 }
