@@ -469,7 +469,7 @@ tr:hover td{background:var(--accent-light)}
 </div>
 </div>
 
-<script src="paper.js?v=2"></script>
+<script src="paper.js?v=3"></script>
 <script>
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKhxg9OuTCphL66klI1sJBeSqczxUuKhCZZKMdzzXN_AqJ3/exec';
 
@@ -1181,7 +1181,7 @@ function stockNeed(slot) {
   const sz = parseSize($(S.size).value) || {};
   return {A:+m[1], B:+m[2], per, qty, mat:(P && P.材質) || '', w: sz.w, h: sz.h, kind: die ? kindOf('outer') : kindOf(slot), need:Math.ceil(qty * per * (1 + STK.loss)), layer, white, die, auto:!raw, split: use !== raw && !!raw};
 }
-function stockMatch(nd) { return stockMatchList(nd, stock, STK.waste, 3); }
+function stockMatch(nd) { return noStockCust((currentCustomer && currentCustomer.name) || ($('f_customer_q') || {}).value) ? [] : stockMatchList(nd, stock, STK.waste, 3); }
 function renderStock() {
   ['outer', 'inner'].forEach(slot => {
     const el = $('stk_' + slot); if (!el) return;
@@ -1205,7 +1205,7 @@ function renderStock() {
       h += `<div class="stk-head">庫存紙廠內裁成 ${size} → ${first ? '先印刷，再送加工廠' : '送加工廠'}</div>`;
     }
     const list = stockMatch(nd);
-    if (!list.length) { el.innerHTML = h + `<div class="stk-buy">庫存沒有合適的紙（${nd.layer} 層、浪費 15% 以內）→ 要訂紙${nd.qty ? ` ${orderOne(nd) ? orderOne(nd).pieces : nd.need} 張` : ''} ${orderOne(nd) ? orderOne(nd).A + '×' + orderOne(nd).B : size}</div>` + paperOrderHTML(nd, nd.need); return; }
+    if (!list.length) { el.innerHTML = h + `<div class="stk-buy">${noStockCust((currentCustomer && currentCustomer.name) || ($('f_customer_q') || {}).value) ? '昆鑫的紙一律訂紙，不用庫存' : `庫存沒有合適的紙（${nd.layer} 層、浪費 15% 以內）`}→ 要訂紙${nd.qty ? ` ${orderOne(nd) ? orderOne(nd).pieces : nd.need} 張` : ''} ${orderOne(nd) ? orderOne(nd).A + '×' + orderOne(nd).B : size}</div>` + paperOrderHTML(nd, nd.need); return; }
     h += list.map(x => {
       const enough = !nd.qty || x.make >= nd.need;
       const st = !nd.qty ? '' : enough ? `<span class="stk-ok">✓ 夠用</span>` : `<span class="stk-short">不夠，還差 ${nd.need - x.make} 片，要訂紙</span>`;

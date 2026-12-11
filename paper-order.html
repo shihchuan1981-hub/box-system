@@ -36,7 +36,7 @@ textarea{width:100%;height:120px;font:inherit}
   <div id="msg"></div>
   <div id="out">載入中…</div>
 </div>
-<script src="paper.js?v=2"></script>
+<script src="paper.js?v=3"></script>
 <script>
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKhxg9OuTCphL66klI1sJBeSqczxUuKhCZZKMdzzXN_AqJ3/exec';
 // ── 系統密碼：每台裝置第一次輸入，之後記住；密碼錯或換密碼會再問 ──
@@ -182,7 +182,7 @@ function allocate(){
   const remain = stock.map(s => ({...s}));
   groups.forEach(g => {
     g.picks = []; g.fromStock = 0;
-    const items = g.items.filter(x => !off.has(x.o.no)), s = g.s;
+    const items = g.items.filter(x => !off.has(x.o.no) && !noStockCust(x.o.cust)), s = g.s;   // 昆鑫一律訂紙，不配庫存
     let need = items.reduce((n,x) => n + x.s.left, 0);
     if (!need || s.supplier && s.supplier !== '華豐') return;
     stockMatchList({A:s.A, B:s.sB, layer:s.layer, white:s.white}, remain, WASTE, 99).filter(m => !m.rot).forEach(m => {   // 要轉向（波浪方向不同）的不自動配
@@ -222,12 +222,13 @@ function card(g, today){
     <div id="copy${i}"></div></div>`;
 }
 function stockHTML(g, i){
+  if (!g.picks.length && g.items.every(x => noStockCust(x.o.cust))) return '<div class="sub">📦 昆鑫的紙一律訂紙，不用庫存</div>';
   if (!g.picks.length) return stock.length ? '<div class="sub">📦 庫存沒有合適的紙</div>' : '<div class="sub">📦「紙板庫存」沒有可用的庫存</div>';
   return `<div style="background:#eef6ee;border-radius:5px;padding:8px">📦 庫存有紙，可做 <b>${g.fromStock} 片</b>${g.picks.map(p => `<div>${esc(p.id)}　${esc(p.W)}×${esc(p.L)}　${esc(p.pos)}：用 ${p.sheets} 張（一張裁 ${p.pcs} 片）</div>`).join('')}
     <div class="acts" style="margin-top:6px"><button onclick="takeStock(${i})">用庫存紙（扣張數）</button></div></div>`;
 }
 async function takeStock(i){
-  const g = groups[i], items = g.items.filter(x => !off.has(x.o.no)).map(x => ({id:x.o.no, need:x.s.left}));
+  const g = groups[i], items = g.items.filter(x => !off.has(x.o.no) && !noStockCust(x.o.cust)).map(x => ({id:x.o.no, need:x.s.left}));
   const list = g.picks.map(p => `${p.id} 扣 ${p.sheets} 張`).join('\n');
   if (!confirm(`確定用庫存紙？\n${list}`)) return;
   try {

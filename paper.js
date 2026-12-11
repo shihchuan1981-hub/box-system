@@ -124,6 +124,9 @@ function creaseLine(nd) {
     (odd ? `<div class="tip">⚠ 摺邊 ${n(f)} 和箱寬一半（${n(nd.w / 2)}）差很多，請確認尺寸和用紙再報給紙廠</div>` : '');
 }
 
+// 這些客戶的紙一律向紙廠訂，不拿庫存紙配（老闆 2026-12-11：昆鑫的彩盒用紙都用訂紙）
+const noStockCust = c => /昆鑫/.test(c || '');
+
 // 庫存比對：同層數、白紙要對白紙、沒被保留、浪費在 waste 以內；最多回 limit 筆
 function stockMatchList(nd, stock, waste0, limit) {
   const out = [];
