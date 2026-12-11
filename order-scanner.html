@@ -1181,7 +1181,7 @@ function stockNeed(slot) {
   const sz = parseSize($(S.size).value) || {};
   return {A:+m[1], B:+m[2], per, qty, mat:(P && P.材質) || '', w: sz.w, h: sz.h, kind: die ? kindOf('outer') : kindOf(slot), need:Math.ceil(qty * per * (1 + STK.loss)), layer, white, die, auto:!raw, split: use !== raw && !!raw};
 }
-const stockMatch = nd => stockMatchList(nd, stock, STK.waste, 3);
+function stockMatch(nd) { return stockMatchList(nd, stock, STK.waste, 3); }
 function renderStock() {
   ['outer', 'inner'].forEach(slot => {
     const el = $('stk_' + slot); if (!el) return;
