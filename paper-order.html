@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>該訂紙</title>
+<style>
+:root{--bg:#f5f2ed;--surface:#fff;--ink:#1a1714;--ink-2:#6b6560;--line:#d6cfc4;--accent:#c0392b;--warning:#b7770d}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:'Noto Sans TC',system-ui,sans-serif;margin:0}
+.wrap{max-width:760px;margin:0 auto;padding:12px 12px 60px;display:flex;flex-direction:column;gap:12px}
+h1{font-size:22px;margin:0}h2{font-size:18px;margin:12px 0 0}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;font-size:14px}
+a,button,select{font:inherit}
+.bar a,button{padding:8px 12px;border:1.5px solid var(--ink);background:var(--surface);border-radius:5px;color:var(--ink);text-decoration:none;cursor:pointer;font-weight:700}
+button.go{background:var(--ink);color:#fff}
+select{padding:6px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px;display:flex;flex-direction:column;gap:8px;line-height:1.55}
+.card.late{border-left:6px solid var(--accent)}
+.title{font-size:18px;font-weight:900}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:start;border-top:1px solid var(--line);padding-top:8px;font-size:14px}
+.item input{width:20px;height:20px}
+.item button{font-size:12px;padding:4px 8px;border-color:var(--line);color:var(--ink-2);font-weight:500}
+.sub{color:var(--ink-2);font-size:13px}
+.warn{color:var(--warning);font-size:13px}.red{color:var(--accent);font-weight:700}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.msg{padding:10px 14px;border:1px solid #ef9a9a;background:#fdf0ef;color:var(--accent);border-radius:4px}
+textarea{width:100%;height:120px;font:inherit}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📄 該訂紙</h1>
+  <div class="bar"><a href="schedule.html">← 排程看板</a><button onclick="load()">重新整理</button>
+    <label>排單前 <select id="lead" onchange="setLead(this.value)"></select> 天訂紙（不算星期日）</label></div>
+  <div id="msg"></div>
+  <div id="out">載入中…</div>
+</div>
+<script src="paper.js?v=1"></script>
+<script>
+const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKhxg9OuTCphL66klI1sJBeSqczxUuKhCZZKMdzzXN_AqJ3/exec';
+// ── 系統密碼：每台裝置第一次輸入，之後記住；密碼錯或換密碼會再問 ──
+(function () {
+  const K = 'boxSystemKey', orig = window.fetch.bind(window);
+  const get = () => { try { return localStorage.getItem(K) || ''; } catch (e) { return ''; } };
+  const put = v => { try { v ? localStorage.setItem(K, v) : localStorage.removeItem(K); } catch (e) {} };
+  window.fetch = async function (url, opt) {
+    if (typeof url !== 'string' || url.indexOf(GAS_URL) !== 0) return orig(url, opt);
+    let msg = '';
+    for (let t = 0; t < 3; t++) {
+      let key = get();
+      if (!key) {
+        key = (prompt((msg ? msg + '\n\n' : '') + '請輸入工廠系統密碼（這台裝置只要輸入一次）') || '').trim();
+        if (!key) throw new Error('沒有輸入密碼，無法讀取資料');
+        put(key);
+      }
+      let u = url, o = opt;
+      if (o && o.body) { const b = JSON.parse(o.body); b.key = key; o = Object.assign({}, o, {body: JSON.stringify(b)}); }
+      else u = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'key=' + encodeURIComponent(key);
+      const res = await orig(u, o);
+      let d = null; try { d = await res.clone().json(); } catch (e) { return res; }
+      if (!d || !d.auth) return res;
+      if (get() !== key) { t--; continue; }     // 別的請求剛換好新密碼，直接用新的再試
+      put('');
+      if (!/密碼錯誤/.test(d.error)) throw new Error(d.error);
+      msg = '❌ 密碼錯誤，請再輸入一次';
+    }
+    throw new Error('密碼錯誤');
+  };
+})();
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const JOIN = 270, ORDER_ONE_MAX = 600, MERGE_DAYS = 7;   // 和接單頁一樣：長＋寬超過 270 二片接；訂紙總長 600 以下訂一張
+let rows = [], groups = [], off = new Set();
+let lead = 3; try { lead = Number(localStorage.getItem('paperLead')) || 3; } catch (e) {}
+$('lead').innerHTML = [1,2,3,4,5,6,7,10].map(n => `<option ${n===lead?'selected':''}>${n}</option>`).join('');
+function setLead(v){ lead = Number(v); try { localStorage.setItem('paperLead', v); } catch (e) {} render(); }
+
+const ymd = d => d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const isDay = k => /^\d{4}-\d{2}-\d{2}$/.test(k||'');
+const md = k => { const d = new Date(k+'T00:00:00'); return `${d.getMonth()+1}/${d.getDate()}（${'日一二三四五六'[d.getDay()]}）`; };
+function back(k, n){ const d = new Date(k+'T00:00:00'); while (n > 0) { d.setDate(d.getDate()-1); if (d.getDay() !== 0) n--; } return ymd(d); }
+const plusDays = (k, n) => { const d = new Date(k+'T00:00:00'); d.setDate(d.getDate()+n); return ymd(d); };
+// 排程日當基準；還沒排的單，先抓交貨日前 2 天當生產日
+function baseDay(o){ return isDay(o.sched) ? o.sched : isDay(o.dueKey) ? back(o.dueKey, 2) : ''; }
+
+function dieRow(o){
+  const name = o.kind.replace('釘箱','');
+  return diePaper.find(r => r['類型'] === name && (o.cust.includes(r['客戶']) || r['客戶'].includes(o.cust)) && r['品名'] === o.prod);
+}
+let diePaper = [];
+// 一筆訂單 → 要訂什麼紙
+function spec(o){
+  const text = String(o.material || ''), m = text.match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)/);
+  const qty = parseInt(String(o.qty).replace(/[^\d]/g,''), 10) || 0;
+  if (!m || !qty) return {error: !m ? '沒有用紙尺寸' : '沒有數量'};
+  let A = +m[1], B = +m[2], per = 1, pieces = qty;
+  const size = parseSize(o.size) || {}, layer = Number(o.layer);
+  const supplier = o.die ? ((dieRow(o) || {})['供應商'] || '') : '';
+  if (o.die) {
+    const n = text.match(/[÷\/]\s*(\d+)/) || text.match(/(\d+)\s*組\s*1\s*張/);
+    if (n) pieces = Math.ceil(qty / +n[1]);
+  } else {
+    const k = text.match(/[×xX*]\s*(\d+)\s*張/), add = layer === 3 ? 8 : 12;
+    if (k) per = +k[1];
+    else if (o.type === '外箱' && o.box !== '上下蓋' && size.l + size.w > JOIN) { per = 2; B = (B - add) / 2 + add; }
+    if (per > 1 && (B - add) * per + add <= ORDER_ONE_MAX) { B = (B - add) * per + add; per = 1; }
+    pieces = qty * per;
+  }
+  const white = /白/.test(o.color || '') || /白色|[（(]白[）)]/.test(o.prod);
+  let kind = o.box || o.type; if (kind === '內盒') kind = '內箱';
+  return {A, B, per, pieces, qty, layer, white, mat: o.mat || '', h: size.h, w: size.w, kind, die: o.die, supplier,
+          noN: o.die && !/[÷\/]\s*\d|組\s*1\s*張/.test(text), check: /請確認/.test(text)};
+}
+function parseSize(s){ const m = String(s||'').match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?/); return m ? {l:+m[1], w:+m[2], h:m[3]?+m[3]:null} : null; }
+function millMat(mat){
+  const nm = s => String(s||'').trim().toLowerCase().replace(/\s+/g,'');
+  const hit = mat && paperMap.find(r => nm(r.廠商) === '華豐' && nm(r.產品材質) === nm(mat));
+  return hit ? hit.紙廠材質 : mat;
+}
+// 一組同樣的紙（勾選的品項加總）→ 訂紙算法
+function calc(g){
+  const items = g.items.filter(x => !off.has(x.o.no));
+  if (!items.length || g.s.supplier && g.s.supplier !== '華豐') return {items};
+  const pieces = items.reduce((n,x) => n + x.s.pieces, 0), qty = items.reduce((n,x) => n + x.s.qty, 0);
+  const V = PAPER_VENDORS.huafeng, args = {A:g.s.A, B:g.s.B, qty:pieces, tiers: paperTiers(V.name, g.s.mat)};
+  let crease = !g.s.die && qty >= V.creaseFromQty;
+  let r = calcPaperOrder({...args, crease});
+  if (!crease && !g.s.die && r.ok && r.best.area >= V.smallArea) { crease = true; r = calcPaperOrder({...args, crease}); }
+  return {items, pieces, qty, crease, r};
+}
+
+function render(){
+  const today = ymd(new Date()), map = new Map();
+  const bad = [];
+  rows.forEach(o => {
+    const started = Object.keys(o.prog).length;
+    if (o.paper || started || o.source === '庫存裁切') return;
+    const s = spec(o), base = baseDay(o), by = base ? back(base, lead) : today;
+    if (s.error) { bad.push({o, why:s.error}); return; }
+    // 同層數、材質、紙色、用紙尺寸（要壓線的還要同箱高）才併在一起；沒有材質資料的只併同一家客戶
+    const key = [s.layer, s.mat || '?'+o.cust, s.white, s.A, s.B, s.die ? 'die' : s.h, s.supplier].join('|');
+    if (!map.has(key)) map.set(key, {key, s, items:[]});
+    map.get(key).items.push({o, s, by});
+  });
+  groups = [...map.values()].map(g => { g.items.sort((a,b) => a.by.localeCompare(b.by)); g.by = g.items[0].by; return g; })
+    .sort((a,b) => a.by.localeCompare(b.by));
+  const now = [], later = [];
+  groups.forEach(g => {
+    if (g.by > today) { later.push(g); return; }
+    // 今天要訂的紙，7 天內也會用到同樣紙的單一起訂；更晚的另外列
+    const near = g.items.filter(x => x.by <= plusDays(today, MERGE_DAYS)), far = g.items.filter(x => x.by > plusDays(today, MERGE_DAYS));
+    now.push({...g, items:near});
+    if (far.length) later.push({...g, key:g.key+'|far', items:far, by:far[0].by});
+  });
+  groups = now.concat(later);
+  $('out').innerHTML =
+    `<h2>今天要訂（${now.length} 種紙）</h2>` + (now.map(g => card(g, today)).join('') || '<div class="card">今天沒有要訂的紙</div>') +
+    `<h2>之後要訂（${later.length} 種紙）</h2>` + (later.map(g => card(g, today)).join('') || '<div class="card">沒有</div>') +
+    (bad.length ? `<h2>資料不全，要自己看（${bad.length} 項）</h2><div class="card">${bad.map(x => `<div>${esc(x.o.cust)}　${esc(x.o.prod)}：<span class="red">${x.why}</span></div>`).join('')}</div>` : '');
+}
+function card(g, today){
+  const i = groups.indexOf(g), c = calc(g), s = g.s, b = c.r && c.r.ok && c.r.best;
+  let result = '';
+  if (!c.items.length) result = '<div class="sub">下面都沒勾</div>';
+  else if (s.supplier && s.supplier !== '華豐') result = `<div>跟 <b>${esc(s.supplier)}</b> 訂 ${c.items.reduce((n,x)=>n+x.s.pieces,0)} 張</div>`;
+  else if (!c.r.ok) result = c.r.warn.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('');
+  else result = `<div>訂 <b>${b.W} 台分 × ${b.orderM} 米</b>${b.k > 1 ? `，剖 ${b.k} 條` : ''}（要 ${c.pieces} 片，多出 ${b.extra} 片）${b.cost != null ? `・約 NT$${b.cost.toLocaleString()}` : ''}</div>`
+    + (c.crease ? `<div>✂ 請紙廠壓線</div>${creaseLine({...s, h:s.h})}` : '')
+    + c.r.tips.concat(c.r.warn).map(t => `<div class="warn">⚠ ${esc(t)}</div>`).join('');
+  const sameW = b && groups.filter(x => x !== g && x.by <= today && x.s.mat === s.mat && x.s.A === s.A && s.mat).length && g.by <= today;
+  return `<div class="card ${g.by < today ? 'late' : ''}">
+    <div class="title">${esc(millMat(s.mat) || '材質沒資料')}・${s.layer}層${s.white ? '・⚪白色紙' : ''}　用紙 ${s.A}×${s.B}</div>
+    <div class="${g.by <= today ? 'red' : 'sub'}">${g.by < today ? `${md(g.by)} 就該訂了` : g.by === today ? '今天訂' : `${md(g.by)} 訂`}${c.items.length > 1 ? `・${c.items.length} 筆合併` : ''}</div>
+    ${result}
+    ${!s.mat ? '<div class="warn">⚠ 產品資料沒有材質，訂之前請自己確認</div>' : ''}
+    ${c.items.some(x => x.s.check) ? '<div class="warn">⚠ 用紙是推算或待確認的</div>' : ''}
+    ${c.items.some(x => x.s.noN) ? '<div class="warn">⚠ 沒寫一張做幾個，先當 1 個 1 張</div>' : ''}
+    ${sameW ? `<div class="sub">另一張卡片也是同材質、紙寬 ${s.A}，可以請紙廠併一起做</div>` : ''}
+    ${g.items.map(x => `<div class="item"><input type="checkbox" ${off.has(x.o.no)?'':'checked'} onchange="tick('${esc(x.o.no)}')" aria-label="併入">
+      <div><b>${esc(x.o.cust)}</b> ${esc(x.o.prod)}<br><span class="sub">${x.o.qty} 個 → ${x.s.pieces} 片・${x.o.sched ? '排 ' + md(x.o.sched) : '還沒排'}・交貨 ${esc(x.o.due || '－')}</span></div>
+      <button onclick="mark(['${esc(x.o.no)}'],'庫存')">用庫存紙</button></div>`).join('')}
+    ${c.items.length ? `<div class="acts"><button onclick="copyText(${i})">複製給紙廠</button><button class="go" onclick="done(${i})">已跟紙廠訂了</button></div>` : ''}
+    <div id="copy${i}"></div></div>`;
+}
+function tick(no){ off.has(no) ? off.delete(no) : off.add(no); render(); }
+function orderText(g){
+  const c = calc(g), s = g.s;
+  const head = `材質 ${millMat(s.mat) || '＿＿'}（${s.layer}層${s.white ? '，白色紙' : ''}）`;
+  if (!c.r || !c.r.ok) return `訂紙：${head}\n紙寬 ${s.A}×紙長 ${s.B} 台分，${c.items.reduce((n,x)=>n+x.s.pieces,0)} 張`;
+  const b = c.r.best, f = (s.A - s.h) / 2, n = x => String(Math.round(x*10)/10);
+  const line = c.crease && s.h && ['外箱','內箱','斬式'].includes(s.kind) && f > 0 ? `\n壓線 ${n(f)}｜${s.h}｜${n(f)}` : c.crease ? '\n要壓線（位置另外報）' : '';
+  return `訂紙：${head}\n紙寬 ${b.W} 台分 × ${b.orderM} 米${b.k > 1 ? `，剖 ${b.k} 條，每條 ${b.lane}` : ''}\n紙長 ${c.r.cut} 台分，${c.pieces} 片${line}`;
+}
+async function copyText(i){
+  const t = orderText(groups[i]);
+  $('copy'+i).innerHTML = `<textarea readonly>${esc(t)}</textarea><div class="sub"></div>`;
+  const note = $('copy'+i).querySelector('.sub');
+  try { await navigator.clipboard.writeText(t); note.textContent = '已複製，貼到 LINE 給紙廠'; }
+  catch (e) { $('copy'+i).querySelector('textarea').select(); note.textContent = '長按上面文字複製'; }
+}
+function done(i){
+  const nos = calc(groups[i]).items.map(x => x.o.no);
+  if (confirm(`確定這 ${nos.length} 筆的紙已經跟紙廠訂了？`)) mark(nos, '已訂');
+}
+async function mark(nos, status){
+  try {
+    const res = await fetch(GAS_URL, {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify({action:'setPaperStatus', orderIds:nos, status})});
+    const d = await res.json(); if (!d.success || !/已記錄/.test(d.data)) throw new Error(d.error || '沒有寫入');
+    rows.forEach(o => { if (nos.includes(o.no)) o.paper = status; });
+    $('msg').innerHTML = `<div class="card">已記錄「${status}」${nos.length} 筆 <button id="undo">復原</button></div>`;
+    $('undo').onclick = async () => { await mark(nos, ''); $('msg').innerHTML = ''; };
+    render();
+  } catch (e) { $('msg').innerHTML = `<div class="msg">沒存到：${esc(e.message)}，請再按一次。</div>`; }
+}
+async function get(action){
+  const d = await (await fetch(`${GAS_URL}?action=${action}`)).json();
+  if (!d.success) throw new Error(d.error || '讀取失敗'); return d.data;
+}
+async function load(){
+  try {
+    const d = await get('getPaperList');
+    if (!d || !d.rows) throw new Error('後台（Apps Script）還沒更新成新版');
+    rows = d.rows;
+    await loadPaperPrice();
+    diePaper = await get('getDiePaper');
+    $('msg').innerHTML = ''; render();
+  } catch (e) { $('out').innerHTML = ''; $('msg').innerHTML = `<div class="msg">讀不到資料：${esc(e.message)}</div>`; }
+}
+load();
+</script>
+</body>
+</html>

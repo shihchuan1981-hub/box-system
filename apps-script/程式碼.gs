@@ -140,6 +140,10 @@ function doPost(e) {
       return ok(setSchedule(data.orderIds || [data.orderId], data.schedDate, data.rush));
     }
 
+    if (action === 'setPaperStatus') {
+      return ok(setPaperStatus(data.orderIds || [], String(data.status || '')));
+    }
+
     if (action === 'updateStation') {
       return ok(updateStation(data.orderId, data.station, data.state));
     }
@@ -739,6 +743,10 @@ function doGet(e) {
     try { return ok(getSchedule()); }
     catch (err) { return ContentService.createTextOutput(JSON.stringify({success:false, error:err.message})).setMimeType(ContentService.MimeType.JSON); }
   }
+  if (action === 'getPaperList') {
+    try { return ok(getPaperList()); }
+    catch (err) { return ContentService.createTextOutput(JSON.stringify({success:false, error:err.message})).setMimeType(ContentService.MimeType.JSON); }
+  }
   if (action === 'getPhoto') {
     try { return ok(getPhoto(e.parameter.id)); }
     catch (err) { return ContentService.createTextOutput(JSON.stringify({success:false, error:err.message})).setMimeType(ContentService.MimeType.JSON); }
@@ -810,10 +818,10 @@ function initSheets() {
 
 const BOARD_COLS = ['楞別','層數','印刷','開槽','成型方式','急件','排程日期',
                     '裁切進度','印刷進度','開槽進度','釘箱進度','出貨進度','小標張數','客戶單號','產品ID','訂單麥頭頁',
-                    '外加工進度','印刷時機','備紙'];
+                    '外加工進度','印刷時機','備紙','訂紙'];
 const BOARD_START = 16;          // P 欄 = 第 16 欄
 const STATIONS = ['裁切','印刷','開槽','釘箱','出貨','外加工'];   // 外加工是後來加的，編號排最後，畫面上排在印刷和開槽之間
-const COL_OUT = 16, COL_TIMING = 17, COL_SOURCE = 18;            // 在 BOARD_COLS 裡的位置
+const COL_OUT = 16, COL_TIMING = 17, COL_SOURCE = 18, COL_PAPER = 19;            // 在 BOARD_COLS 裡的位置
 // 第 k 站的進度寫在哪一欄
 function progIndex(k) { return k === 5 ? COL_OUT : 7 + k; }
 // 回傳看板欄位的欄號；試算表欄數不夠、或還沒有標題就補上
@@ -976,6 +984,59 @@ function getSchedule() {
     out.push(buildOrder(r, b, fmtDate(b[6])));
   }
   return out;
+}
+
+// ── 該訂紙頁：還沒出貨的單＋訂紙狀態＋產品資料的材質、紙色、箱型 ──
+function getPaperList() {
+  const rows = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單紀錄').getDataRange().getValues();
+  const list = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    while (r.length < BOARD_START - 1 + BOARD_COLS.length) r.push('');
+    if (!r[0] || /已出貨|已取消/.test(String(r[14] || ''))) continue;
+    const b = r.slice(BOARD_START - 1);
+    if (String(b[11]).indexOf('完成') === 0) continue;
+    const o = buildOrder(r, b, fmtDate(b[6]));
+    o.paper = cellText(b[COL_PAPER]);
+    list.push(o);
+  }
+  const need = {};
+  list.forEach(o => { if (o.pid) need[o.pid] = true; });
+  if (Object.keys(need).length) {
+    const sh = prodSheet();
+    const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+    const n = sh.getLastRow();
+    const col = name => h.indexOf(name) < 0 ? [] : sh.getRange(1, h.indexOf(name) + 1, n, 1).getValues();
+    const ids = sh.getRange(1, 1, n, 1).getValues(), mat = col('材質'), color = col('紙色'), box = col('箱型');
+    const info = {};
+    for (let i = 1; i < ids.length; i++) {
+      const id = String(ids[i][0]);
+      if (need[id]) info[id] = {mat: mat[i] ? cellText(mat[i][0]) : '', color: color[i] ? cellText(color[i][0]) : '', box: box[i] ? cellText(box[i][0]) : ''};
+    }
+    list.forEach(o => Object.assign(o, info[o.pid] || {}));
+  }
+  return {rows: list};
+}
+
+// 記錄訂紙狀態：'已訂'、'庫存'（用庫存紙，不用訂）、''（取消）
+function setPaperStatus(orderIds, status) {
+  if (['', '已訂', '庫存'].indexOf(status) < 0) throw new Error('訂紙狀態只能是 已訂、庫存 或空白');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單紀錄');
+    const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues();
+    const want = orderIds.map(String);
+    const text = status ? status + ' ' + Utilities.formatDate(new Date(), TZ, 'M/d') : '';
+    let n = 0;
+    for (let i = 1; i < ids.length; i++) {
+      if (want.indexOf(String(ids[i][0])) >= 0) { writeBoardCell(sh, i + 1, COL_PAPER, text); n++; }
+    }
+    if (!n) throw new Error('找不到訂單：' + want.join(', '));
+    return '已記錄 ' + n + ' 筆';
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // 寫排程日期（'' = 取消排程）和急件；undefined 代表不動
