@@ -469,7 +469,7 @@ tr:hover td{background:var(--accent-light)}
 </div>
 </div>
 
-<script src="paper.js?v=1"></script>
+<script src="paper.js?v=2"></script>
 <script>
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKhxg9OuTCphL66klI1sJBeSqczxUuKhCZZKMdzzXN_AqJ3/exec';
 
@@ -1181,22 +1181,7 @@ function stockNeed(slot) {
   const sz = parseSize($(S.size).value) || {};
   return {A:+m[1], B:+m[2], per, qty, mat:(P && P.材質) || '', w: sz.w, h: sz.h, kind: die ? kindOf('outer') : kindOf(slot), need:Math.ceil(qty * per * (1 + STK.loss)), layer, white, die, auto:!raw, split: use !== raw && !!raw};
 }
-function stockMatch(nd) {
-  const out = [];
-  stock.forEach(s => {
-    const W = +s.寬, L = +s.長, cnt = +s.張數 || 0;
-    if (!W || !L || !cnt || +s.層數 !== nd.layer || String(s.保留給 || '').trim()) return;
-    if (/白/.test(s.備註 || '') !== nd.white) return;
-    [[W, L, false], [L, W, true]].forEach(([w, l, rot]) => {
-      const pcs = Math.floor(w / nd.A) * Math.floor(l / nd.B); if (!pcs) return;
-      const waste = 1 - pcs * nd.A * nd.B / (W * L);
-      if (waste <= STK.waste) out.push({s, pcs, waste, rot, make: pcs * cnt});
-    });
-  });
-  // 波浪方向對的優先，再來浪費少的，再來舊的
-  return out.sort((a, b) => (a.rot - b.rot) || (a.waste - b.waste) || String(a.s.入庫日).localeCompare(String(b.s.入庫日)))
-    .filter((x, i, arr) => arr.findIndex(y => y.s.庫存ID === x.s.庫存ID) === i).slice(0, 3);
-}
+const stockMatch = nd => stockMatchList(nd, stock, STK.waste, 3);
 function renderStock() {
   ['outer', 'inner'].forEach(slot => {
     const el = $('stk_' + slot); if (!el) return;

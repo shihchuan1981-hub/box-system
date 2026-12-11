@@ -124,3 +124,20 @@ function creaseLine(nd) {
     (odd ? `<div class="tip">⚠ 摺邊 ${n(f)} 和箱寬一半（${n(nd.w / 2)}）差很多，請確認尺寸和用紙再報給紙廠</div>` : '');
 }
 
+// 庫存比對：同層數、白紙要對白紙、沒被保留、浪費在 waste 以內；最多回 limit 筆
+function stockMatchList(nd, stock, waste0, limit) {
+  const out = [];
+  stock.forEach(s => {
+    const W = +s.寬, L = +s.長, cnt = +s.張數 || 0;
+    if (!W || !L || !cnt || +s.層數 !== nd.layer || String(s.保留給 || '').trim()) return;
+    if (/白/.test(s.備註 || '') !== nd.white) return;
+    [[W, L, false], [L, W, true]].forEach(([w, l, rot]) => {
+      const pcs = Math.floor(w / nd.A) * Math.floor(l / nd.B); if (!pcs) return;
+      const waste = 1 - pcs * nd.A * nd.B / (W * L);
+      if (waste <= waste0) out.push({s, pcs, waste, rot, make: pcs * cnt});
+    });
+  });
+  // 波浪方向對的優先，再來浪費少的，再來舊的
+  return out.sort((a, b) => (a.rot - b.rot) || (a.waste - b.waste) || String(a.s.入庫日).localeCompare(String(b.s.入庫日)))
+    .filter((x, i, arr) => arr.findIndex(y => y.s.庫存ID === x.s.庫存ID) === i).slice(0, limit);
+}

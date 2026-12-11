@@ -144,6 +144,14 @@ function doPost(e) {
       return ok(setPaperStatus(data.orderIds || [], String(data.status || '')));
     }
 
+    if (action === 'useStock') {
+      return ok(useStock(data.items || [], data.picks || []));
+    }
+
+    if (action === 'undoStock') {
+      return ok(undoStock(String(data.batch || '')));
+    }
+
     if (action === 'updateStation') {
       return ok(updateStation(data.orderId, data.station, data.state));
     }
@@ -1015,7 +1023,7 @@ function getPaperList() {
     }
     list.forEach(o => Object.assign(o, info[o.pid] || {}));
   }
-  return {rows: list};
+  return {rows: list, stock: 1};
 }
 
 // 記錄訂紙狀態：'已訂'、'庫存'（用庫存紙，不用訂）、''（取消）
@@ -1030,10 +1038,105 @@ function setPaperStatus(orderIds, status) {
     const text = status ? status + ' ' + Utilities.formatDate(new Date(), TZ, 'M/d') : '';
     let n = 0;
     for (let i = 1; i < ids.length; i++) {
-      if (want.indexOf(String(ids[i][0])) >= 0) { writeBoardCell(sh, i + 1, COL_PAPER, text); n++; }
+      if (want.indexOf(String(ids[i][0])) < 0) continue;
+      // 用過庫存紙的記錄（;# 開頭那幾段）要留著，不然會忘記已經扣過
+      const old = cellText(sh.getRange(i + 1, boardCol(sh, COL_PAPER)).getValue()), used = stockSegs(old);
+      const v = status === '已訂' || status === '庫存' ? text + used.map(x => ';' + x).join('') : paperText(used, old.indexOf('部分') >= 0 || !/^庫存/.test(old));
+      writeBoardCell(sh, i + 1, COL_PAPER, v); n++;
     }
     if (!n) throw new Error('找不到訂單：' + want.join(', '));
     return '已記錄 ' + n + ' 筆';
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 「訂紙」欄裡用庫存紙的記錄：;#批號:片數:庫存ID=張數,庫存ID=張數
+function stockSegs(text) { return String(text || '').split(';').filter(x => x.charAt(0) === '#'); }
+function paperText(segs, partial) { return segs.length ? (partial ? '部分' : '庫存') + segs.map(x => ';' + x).join('') : ''; }
+
+function stockSheet() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('紙板庫存');
+  if (!sh) throw new Error('試算表裡找不到「紙板庫存」分頁');
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  const idc = h.indexOf('庫存ID') + 1, qc = h.indexOf('張數') + 1;
+  if (!idc || !qc) throw new Error('「紙板庫存」分頁要有「庫存ID」和「張數」兩欄');
+  const rowOf = {};
+  if (sh.getLastRow() > 1) sh.getRange(2, idc, sh.getLastRow() - 1, 1).getValues().forEach((v, i) => {
+    const id = String(v[0]);
+    if (!id) return;
+    if (rowOf[id]) throw new Error('「紙板庫存」的庫存ID 重複：' + id);
+    rowOf[id] = i + 2;
+  });
+  return {sh: sh, qc: qc, rowOf: rowOf};
+}
+
+// 用庫存紙：扣張數，並記在訂單上。items=[{id, need}]（need＝這筆還缺幾片），picks=[{id, sheets, pcs}]（pcs＝一張裁幾片）
+function useStock(items, picks) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const st = stockSheet(), seen = {};
+    let pieces = 0;
+    picks.forEach(p => {
+      const row = st.rowOf[p.id], sheets = Number(p.sheets);
+      if (!row || seen[p.id] || !(sheets > 0 && sheets % 1 === 0)) throw new Error('庫存資料不對：' + p.id);
+      seen[p.id] = true;
+      if ((Number(st.sh.getRange(row, st.qc).getValue()) || 0) < sheets) throw new Error('庫存 ' + p.id + ' 張數不夠了，請重新整理');
+      pieces += sheets * Number(p.pcs);
+    });
+    if (!(pieces > 0)) throw new Error('沒有要扣的庫存');
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單紀錄');
+    const ids = sh.getRange(1, 1, sh.getLastRow(), 1).getValues().map(r => String(r[0]));
+    const batch = Date.now().toString(36);
+    const use = picks.map(p => p.id + '=' + p.sheets).join(',');
+    const writes = [];
+    items.forEach(it => {
+      const i = ids.indexOf(String(it.id));
+      if (i < 1) throw new Error('找不到訂單：' + it.id);
+      const got = Math.min(pieces, Number(it.need));
+      if (!(got > 0)) return;
+      pieces -= got;
+      const old = cellText(sh.getRange(i + 1, boardCol(sh, COL_PAPER)).getValue());
+      if (/^(已訂|庫存)/.test(old)) throw new Error('這張單已經處理過了，請重新整理');
+      const seg = '#' + batch + ':' + got + (writes.length ? '' : ':' + use);
+      writes.push([i + 1, paperText(stockSegs(old).concat(seg), got < Number(it.need))]);
+    });
+    picks.forEach(p => { const c = st.sh.getRange(st.rowOf[p.id], st.qc); c.setValue(Number(c.getValue()) - Number(p.sheets)); });
+    writes.forEach(w => writeBoardCell(sh, w[0], COL_PAPER, w[1]));
+    return {batch: batch};
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// 復原一次「用庫存紙」：張數加回去、訂單上的記錄拿掉
+function undoStock(batch) {
+  if (!/^[0-9a-z]+$/.test(batch)) throw new Error('批號不對');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const st = stockSheet();
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('訂單紀錄');
+    const col = boardCol(sh, COL_PAPER);
+    const cells = sh.getRange(1, col, sh.getLastRow(), 1).getValues();
+    const back = [], writes = [];
+    for (let i = 1; i < cells.length; i++) {
+      const old = cellText(cells[i][0]), segs = stockSegs(old);
+      const mine = segs.filter(x => x.indexOf('#' + batch + ':') === 0);
+      if (!mine.length) continue;
+      if (old.indexOf('已訂') === 0) throw new Error('這張單已經記「已訂」，先取消已訂');
+      mine.forEach(x => String(x.split(':')[2] || '').split(',').forEach(u => { if (u) back.push(u.split('=')); }));
+      writes.push([i + 1, paperText(segs.filter(x => mine.indexOf(x) < 0), true)]);
+    }
+    if (!writes.length) throw new Error('找不到這次的庫存記錄');
+    back.forEach(u => {
+      const row = st.rowOf[u[0]];
+      if (!row) throw new Error('庫存 ' + u[0] + ' 那一列不見了，請自己補張數');
+      const c = st.sh.getRange(row, st.qc); c.setValue((Number(c.getValue()) || 0) + Number(u[1]));
+    });
+    writes.forEach(w => writeBoardCell(sh, w[0], COL_PAPER, w[1]));
+    return '已復原';
   } finally {
     lock.releaseLock();
   }

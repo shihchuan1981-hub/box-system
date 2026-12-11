@@ -36,7 +36,7 @@ textarea{width:100%;height:120px;font:inherit}
   <div id="msg"></div>
   <div id="out">載入中…</div>
 </div>
-<script src="paper.js?v=1"></script>
+<script src="paper.js?v=2"></script>
 <script>
 const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKhxg9OuTCphL66klI1sJBeSqczxUuKhCZZKMdzzXN_AqJ3/exec';
 // ── 系統密碼：每台裝置第一次輸入，之後記住；密碼錯或換密碼會再問 ──
@@ -72,7 +72,10 @@ const GAS_URL = 'https://script.google.com/macros/s/AKfycbzXvT3OkQoOKZ2XmmrtFBKh
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const JOIN = 270, ORDER_ONE_MAX = 600, MERGE_DAYS = 7;   // 和接單頁一樣：長＋寬超過 270 二片接；訂紙總長 600 以下訂一張
-let rows = [], groups = [], off = new Set();
+let rows = [], groups = [], off = new Set(), stock = [];
+const WASTE = 0.15;   // 庫存紙浪費 15% 以內才建議用（和接單頁一樣）
+// 這筆已經用庫存紙抵掉幾片
+const covered = o => String(o.paper||'').split(';').filter(x => x[0]==='#').reduce((n,x) => n + (+x.split(':')[1] || 0), 0);
 let lead = 3; try { lead = Number(localStorage.getItem('paperLead')) || 3; } catch (e) {}
 $('lead').innerHTML = [1,2,3,4,5,6,7,10].map(n => `<option ${n===lead?'selected':''}>${n}</option>`).join('');
 function setLead(v){ lead = Number(v); try { localStorage.setItem('paperLead', v); } catch (e) {} render(); }
@@ -108,9 +111,19 @@ function spec(o){
     if (per > 1 && (B - add) * per + add <= ORDER_ONE_MAX) { B = (B - add) * per + add; per = 1; }
     pieces = qty * per;
   }
+  // 庫存紙用二片接的單張尺寸比對；跟紙廠訂時總長 600 以下會改訂一張
+  let sB = +m[2], sPer = 1;
+  if (!o.die) {
+    const k = text.match(/[×xX*]\s*(\d+)\s*張/), add = layer === 3 ? 8 : 12;
+    if (k) sPer = +k[1];
+    else if (o.type === '外箱' && o.box !== '上下蓋' && size.l + size.w > JOIN) { sPer = 2; sB = (sB - add) / 2 + add; }
+  }
+  const sNeed = o.die ? pieces : qty * sPer, left = Math.max(sNeed - covered(o), 0);
+  const ratio = per < sPer ? sPer : 1;   // 訂一張＝庫存兩片
+  pieces = ratio > 1 ? Math.ceil(left / ratio) : left;
   const white = /白/.test(o.color || '') || /白色|[（(]白[）)]/.test(o.prod);
   let kind = o.box || o.type; if (kind === '內盒') kind = '內箱';
-  return {A, B, per, pieces, qty, layer, white, mat: o.mat || '', h: size.h, w: size.w, kind, die: o.die, supplier,
+  return {sB, left, ratio, A, B, per, pieces, qty, layer, white, mat: o.mat || '', h: size.h, w: size.w, kind, die: o.die, supplier,
           noN: o.die && !/[÷\/]\s*\d|組\s*1\s*張/.test(text), check: /請確認/.test(text)};
 }
 function parseSize(s){ const m = String(s||'').match(/(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?/); return m ? {l:+m[1], w:+m[2], h:m[3]?+m[3]:null} : null; }
@@ -123,7 +136,10 @@ function millMat(mat){
 function calc(g){
   const items = g.items.filter(x => !off.has(x.o.no));
   if (!items.length || g.s.supplier && g.s.supplier !== '華豐') return {items};
-  const pieces = items.reduce((n,x) => n + x.s.pieces, 0), qty = items.reduce((n,x) => n + x.s.qty, 0);
+  if (g.fromStock && g.fromStock >= items.reduce((n,x) => n + x.s.left, 0)) return {items, enough:true};
+  // 扣掉庫存夠做的，只訂不足的
+  const left = items.reduce((n,x) => n + x.s.left, 0) - (g.fromStock || 0);
+  const pieces = g.fromStock ? Math.ceil(left / g.s.ratio) : items.reduce((n,x) => n + x.s.pieces, 0), qty = items.reduce((n,x) => n + x.s.qty, 0);
   const V = PAPER_VENDORS.huafeng, args = {A:g.s.A, B:g.s.B, qty:pieces, tiers: paperTiers(V.name, g.s.mat)};
   let crease = !g.s.die && qty >= V.creaseFromQty;
   let r = calcPaperOrder({...args, crease});
@@ -136,9 +152,10 @@ function render(){
   const bad = [];
   rows.forEach(o => {
     const started = Object.keys(o.prog).length;
-    if (o.paper || started || o.source === '庫存裁切') return;
+    if (/^(已訂|庫存)/.test(o.paper) || started || o.source === '庫存裁切') return;
     const s = spec(o), base = baseDay(o), by = base ? back(base, lead) : today;
     if (s.error) { bad.push({o, why:s.error}); return; }
+    if (!s.left) return;
     // 同層數、材質、紙色、用紙尺寸（要壓線的還要同箱高）才併在一起；沒有材質資料的只併同一家客戶
     const key = [s.layer, s.mat || '?'+o.cust, s.white, s.A, s.B, s.die ? 'die' : s.h, s.supplier].join('|');
     if (!map.has(key)) map.set(key, {key, s, items:[]});
@@ -155,16 +172,35 @@ function render(){
     if (far.length) later.push({...g, key:g.key+'|far', items:far, by:far[0].by});
   });
   groups = now.concat(later);
+  allocate();
   $('out').innerHTML =
     `<h2>今天要訂（${now.length} 種紙）</h2>` + (now.map(g => card(g, today)).join('') || '<div class="card">今天沒有要訂的紙</div>') +
     `<h2>之後要訂（${later.length} 種紙）</h2>` + (later.map(g => card(g, today)).join('') || '<div class="card">沒有</div>') +
     (bad.length ? `<h2>資料不全，要自己看（${bad.length} 項）</h2><div class="card">${bad.map(x => `<div>${esc(x.o.cust)}　${esc(x.o.prod)}：<span class="red">${x.why}</span></div>`).join('')}</div>` : '');
+}
+function allocate(){
+  const remain = stock.map(s => ({...s}));
+  groups.forEach(g => {
+    g.picks = []; g.fromStock = 0;
+    const items = g.items.filter(x => !off.has(x.o.no)), s = g.s;
+    let need = items.reduce((n,x) => n + x.s.left, 0);
+    if (!need || s.supplier && s.supplier !== '華豐') return;
+    stockMatchList({A:s.A, B:s.sB, layer:s.layer, white:s.white}, remain, WASTE, 99).filter(m => !m.rot).forEach(m => {   // 要轉向（波浪方向不同）的不自動配
+      if (need <= 0) return;
+      const row = m.s, sheets = Math.min(Math.ceil(need / m.pcs), Math.floor(+row.張數));
+      if (!(sheets > 0) || !row.庫存ID) return;
+      row.張數 = +row.張數 - sheets;
+      g.picks.push({id:String(row.庫存ID), sheets, pcs:m.pcs, W:row.寬, L:row.長, pos:row.位置 || '', rot:m.rot});
+      const got = Math.min(sheets * m.pcs, need); g.fromStock += got; need -= got;
+    });
+  });
 }
 function card(g, today){
   const i = groups.indexOf(g), c = calc(g), s = g.s, b = c.r && c.r.ok && c.r.best;
   let result = '';
   if (!c.items.length) result = '<div class="sub">下面都沒勾</div>';
   else if (s.supplier && s.supplier !== '華豐') result = `<div>跟 <b>${esc(s.supplier)}</b> 訂 ${c.items.reduce((n,x)=>n+x.s.pieces,0)} 張</div>`;
+  else if (c.enough) result = '<div><b>庫存夠用，不用訂紙</b></div>';
   else if (!c.r.ok) result = c.r.warn.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('');
   else result = `<div>訂 <b>${b.W} 台分 × ${b.orderM} 米</b>${b.k > 1 ? `，剖 ${b.k} 條` : ''}（要 ${c.pieces} 片，多出 ${b.extra} 片）${b.cost != null ? `・約 NT$${b.cost.toLocaleString()}` : ''}</div>`
     + (c.crease ? `<div>✂ 請紙廠壓線</div>${creaseLine({...s, h:s.h})}` : '')
@@ -173,16 +209,39 @@ function card(g, today){
   return `<div class="card ${g.by < today ? 'late' : ''}">
     <div class="title">${esc(millMat(s.mat) || '材質沒資料')}・${s.layer}層${s.white ? '・⚪白色紙' : ''}　用紙 ${s.A}×${s.B}</div>
     <div class="${g.by <= today ? 'red' : 'sub'}">${g.by < today ? `${md(g.by)} 就該訂了` : g.by === today ? '今天訂' : `${md(g.by)} 訂`}${c.items.length > 1 ? `・${c.items.length} 筆合併` : ''}</div>
+    ${stockHTML(g, i)}
     ${result}
     ${!s.mat ? '<div class="warn">⚠ 產品資料沒有材質，訂之前請自己確認</div>' : ''}
     ${c.items.some(x => x.s.check) ? '<div class="warn">⚠ 用紙是推算或待確認的</div>' : ''}
     ${c.items.some(x => x.s.noN) ? '<div class="warn">⚠ 沒寫一張做幾個，先當 1 個 1 張</div>' : ''}
     ${sameW ? `<div class="sub">另一張卡片也是同材質、紙寬 ${s.A}，可以請紙廠併一起做</div>` : ''}
     ${g.items.map(x => `<div class="item"><input type="checkbox" ${off.has(x.o.no)?'':'checked'} onchange="tick('${esc(x.o.no)}')" aria-label="併入">
-      <div><b>${esc(x.o.cust)}</b> ${esc(x.o.prod)}<br><span class="sub">${x.o.qty} 個 → ${x.s.pieces} 片・${x.o.sched ? '排 ' + md(x.o.sched) : '還沒排'}・交貨 ${esc(x.o.due || '－')}</span></div>
-      <button onclick="mark(['${esc(x.o.no)}'],'庫存')">用庫存紙</button></div>`).join('')}
-    ${c.items.length ? `<div class="acts"><button onclick="copyText(${i})">複製給紙廠</button><button class="go" onclick="done(${i})">已跟紙廠訂了</button></div>` : ''}
+      <div><b>${esc(x.o.cust)}</b> ${esc(x.o.prod)}<br><span class="sub">${x.o.qty} 個・還缺 ${x.s.left} 片・${x.o.sched ? '排 ' + md(x.o.sched) : '還沒排'}・交貨 ${esc(x.o.due || '－')}</span></div>
+      <button onclick="mark(['${esc(x.o.no)}'],'庫存')">不用訂</button></div>`).join('')}
+    ${c.items.length && !c.enough ? `<div class="acts"><button onclick="copyText(${i})">複製給紙廠</button><button class="go" onclick="done(${i})">已跟紙廠訂了</button></div>` : ''}
     <div id="copy${i}"></div></div>`;
+}
+function stockHTML(g, i){
+  if (!g.picks.length) return stock.length ? '<div class="sub">📦 庫存沒有合適的紙</div>' : '<div class="sub">📦「紙板庫存」沒有可用的庫存</div>';
+  return `<div style="background:#eef6ee;border-radius:5px;padding:8px">📦 庫存有紙，可做 <b>${g.fromStock} 片</b>${g.picks.map(p => `<div>${esc(p.id)}　${esc(p.W)}×${esc(p.L)}　${esc(p.pos)}：用 ${p.sheets} 張（一張裁 ${p.pcs} 片）</div>`).join('')}
+    <div class="acts" style="margin-top:6px"><button onclick="takeStock(${i})">用庫存紙（扣張數）</button></div></div>`;
+}
+async function takeStock(i){
+  const g = groups[i], items = g.items.filter(x => !off.has(x.o.no)).map(x => ({id:x.o.no, need:x.s.left}));
+  const list = g.picks.map(p => `${p.id} 扣 ${p.sheets} 張`).join('\n');
+  if (!confirm(`確定用庫存紙？\n${list}`)) return;
+  try {
+    const d = await post({action:'useStock', items, picks:g.picks.map(p => ({id:p.id, sheets:p.sheets, pcs:p.pcs}))});
+    if (!d.batch) throw new Error('沒有寫入');
+    await load();
+    $('msg').innerHTML = '<div class="card">已扣庫存 <button id="undo">復原</button></div>';
+    $('undo').onclick = async () => { try { await post({action:'undoStock', batch:d.batch}); await load(); } catch (e) { fail(e); } };
+  } catch (e) { fail(e); }
+}
+const fail = e => { $('msg').innerHTML = `<div class="msg">沒存到：${esc(e.message)}</div>`; };
+async function post(body){
+  const res = await fetch(GAS_URL, {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(body)});
+  const d = await res.json(); if (!d.success) throw new Error(d.error || '寫入失敗'); return d.data;
 }
 function tick(no){ off.has(no) ? off.delete(no) : off.add(no); render(); }
 function orderText(g){
@@ -208,10 +267,10 @@ async function mark(nos, status){
   try {
     const res = await fetch(GAS_URL, {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify({action:'setPaperStatus', orderIds:nos, status})});
     const d = await res.json(); if (!d.success || !/已記錄/.test(d.data)) throw new Error(d.error || '沒有寫入');
-    rows.forEach(o => { if (nos.includes(o.no)) o.paper = status; });
     $('msg').innerHTML = `<div class="card">已記錄「${status}」${nos.length} 筆 <button id="undo">復原</button></div>`;
     $('undo').onclick = async () => { await mark(nos, ''); $('msg').innerHTML = ''; };
-    render();
+    const keep = $('msg').innerHTML; await load(); $('msg').innerHTML = keep;
+    $('undo').onclick = async () => { await mark(nos, ''); $('msg').innerHTML = ''; };
   } catch (e) { $('msg').innerHTML = `<div class="msg">沒存到：${esc(e.message)}，請再按一次。</div>`; }
 }
 async function get(action){
@@ -221,10 +280,11 @@ async function get(action){
 async function load(){
   try {
     const d = await get('getPaperList');
-    if (!d || !d.rows) throw new Error('後台（Apps Script）還沒更新成新版');
+    if (!d || !d.rows || !d.stock) throw new Error('後台（Apps Script）還沒更新成新版');
     rows = d.rows;
     await loadPaperPrice();
     diePaper = await get('getDiePaper');
+    stock = await get('getStock');
     $('msg').innerHTML = ''; render();
   } catch (e) { $('out').innerHTML = ''; $('msg').innerHTML = `<div class="msg">讀不到資料：${esc(e.message)}</div>`; }
 }
